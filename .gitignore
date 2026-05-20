@@ -8,3 +8,11 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Database files (created on first run)
+*.db
+*.db-shm
+*.db-wal
+
+# Environment files with secrets
+.env
