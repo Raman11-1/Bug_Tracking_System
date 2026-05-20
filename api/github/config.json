@@ -1,0 +1,59 @@
+{
+  "name": "GitHub Issues API",
+  "enabled": true,
+  "base_url": "https://api.github.com",
+  "endpoints": {
+    "issues": "/repos/{owner}/{repo}/issues",
+    "issue": "/repos/{owner}/{repo}/issues/{issue_number}",
+    "comments": "/repos/{owner}/{repo}/issues/{issue_number}/comments",
+    "labels": "/repos/{owner}/{repo}/labels"
+  },
+  "rate_limits": {
+    "unauthenticated": {
+      "requests_per_hour": 60
+    },
+    "authenticated": {
+      "requests_per_hour": 5000
+    }
+  },
+  "default_repos": [
+    {
+      "owner": "intel",
+      "repo": "linux-intel-lts",
+      "description": "Intel Linux LTS - hardware bugs"
+    },
+    {
+      "owner": "AMDESE",
+      "repo": "linux",
+      "description": "AMD Linux development"
+    },
+    {
+      "owner": "ARM-software",
+      "repo": "arm-trusted-firmware",
+      "description": "ARM Trusted Firmware"
+    },
+    {
+      "owner": "tianocore",
+      "repo": "edk2",
+      "description": "UEFI Development Kit - firmware bugs"
+    }
+  ],
+  "label_mappings": {
+    "severity": {
+      "critical": ["critical", "P0", "urgent"],
+      "high": ["high", "P1", "important"],
+      "medium": ["medium", "P2"],
+      "low": ["low", "P3", "minor"]
+    },
+    "component": {
+      "CPU": ["cpu", "processor", "core"],
+      "GPU": ["gpu", "graphics", "drm"],
+      "Firmware": ["firmware", "bios", "uefi"],
+      "Driver": ["driver", "module"]
+    }
+  },
+  "headers": {
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28"
+  }
+}

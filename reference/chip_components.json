@@ -1,0 +1,142 @@
+{
+  "chip_families": {
+    "Intel": {
+      "description": "Intel Corporation processors and components",
+      "product_lines": {
+        "Core": ["i3", "i5", "i7", "i9", "Ultra"],
+        "Xeon": ["Bronze", "Silver", "Gold", "Platinum", "W"],
+        "Atom": ["x5", "x7", "C", "P"],
+        "Arc": ["A310", "A380", "A580", "A750", "A770"],
+        "Celeron": [],
+        "Pentium": []
+      },
+      "microarchitectures": [
+        "Meteor Lake",
+        "Raptor Lake",
+        "Alder Lake",
+        "Tiger Lake",
+        "Ice Lake",
+        "Skylake",
+        "Haswell"
+      ],
+      "keywords": ["intel", "core i", "xeon", "atom", "icelake", "skylake", "arc a", "arc b", "battlemage", "alchemist", "i915", "xe "]
+    },
+    "AMD": {
+      "description": "Advanced Micro Devices processors",
+      "product_lines": {
+        "Ryzen": ["3", "5", "7", "9", "Threadripper"],
+        "EPYC": ["7002", "7003", "9004"],
+        "Radeon": ["RX 6000", "RX 7000"],
+        "Athlon": []
+      },
+      "microarchitectures": [
+        "Zen 5",
+        "Zen 4",
+        "Zen 3",
+        "Zen 2",
+        "Zen+"
+      ],
+      "keywords": ["amd", "ryzen", "epyc", "radeon", "zen"]
+    },
+    "ARM": {
+      "description": "ARM Holdings processor architectures",
+      "product_lines": {
+        "Cortex-A": ["A78", "A77", "A76", "A75", "A72"],
+        "Cortex-X": ["X4", "X3", "X2", "X1"],
+        "Neoverse": ["V2", "N2", "E2"]
+      },
+      "microarchitectures": [
+        "ARMv9",
+        "ARMv8.2",
+        "ARMv8"
+      ],
+      "keywords": ["arm", "cortex", "neoverse", "aarch64"]
+    },
+    "Qualcomm": {
+      "description": "Qualcomm mobile and compute processors",
+      "product_lines": {
+        "Snapdragon": ["8 Gen 3", "8 Gen 2", "8 Gen 1", "7 Gen 1"],
+        "Snapdragon X": ["Elite", "Plus"],
+        "Adreno": []
+      },
+      "keywords": ["qualcomm", "snapdragon", "adreno"]
+    },
+    "NVIDIA": {
+      "description": "NVIDIA GPUs and accelerators",
+      "product_lines": {
+        "GeForce": ["RTX 40", "RTX 30", "RTX 20"],
+        "Quadro": [],
+        "Tesla": [],
+        "Grace": []
+      },
+      "keywords": ["nvidia", "geforce", "cuda", "nvme"]
+    },
+    "Apple": {
+      "description": "Apple Silicon processors",
+      "product_lines": {
+        "M-series": ["M3", "M2", "M1"],
+        "A-series": ["A17", "A16", "A15"]
+      },
+      "keywords": ["apple silicon", "m1", "m2", "m3"]
+    }
+  },
+  "components": {
+    "CPU": {
+      "description": "Central Processing Unit",
+      "subcomponents": ["core", "cache", "memory controller", "interconnect"],
+      "keywords": ["cpu", "processor", "core", "execution unit", "branch predictor"]
+    },
+    "GPU": {
+      "description": "Graphics Processing Unit",
+      "subcomponents": ["shader", "rasterizer", "video engine", "display controller"],
+      "keywords": ["gpu", "graphics", "display", "render", "shader"]
+    },
+    "Firmware": {
+      "description": "Low-level system firmware",
+      "subcomponents": ["BIOS", "UEFI", "microcode", "embedded controller"],
+      "keywords": ["firmware", "bios", "uefi", "microcode", "smc", "ec"]
+    },
+    "Driver": {
+      "description": "Operating system drivers",
+      "subcomponents": ["kernel module", "user-space driver", "runtime"],
+      "keywords": ["driver", "module", "kmd", "umd"]
+    },
+    "Memory": {
+      "description": "Memory subsystem",
+      "subcomponents": ["DDR controller", "cache hierarchy", "NUMA"],
+      "keywords": ["memory", "dram", "ddr", "cache", "numa"]
+    },
+    "IO": {
+      "description": "Input/Output subsystem",
+      "subcomponents": ["PCIe", "USB", "SATA", "NVMe"],
+      "keywords": ["pcie", "usb", "sata", "nvme", "thunderbolt"]
+    }
+  },
+  "bug_categories": {
+    "security": {
+      "description": "Security vulnerabilities",
+      "subtypes": ["side-channel", "privilege escalation", "information disclosure", "DoS"],
+      "keywords": ["cve", "vulnerability", "exploit", "spectre", "meltdown"]
+    },
+    "performance": {
+      "description": "Performance issues",
+      "subtypes": ["regression", "throttling", "latency", "throughput"],
+      "keywords": ["slow", "performance", "regression", "bottleneck"]
+    },
+    "stability": {
+      "description": "System stability issues",
+      "subtypes": ["crash", "hang", "BSOD", "kernel panic"],
+      "keywords": ["crash", "hang", "freeze", "bsod", "panic"]
+    },
+    "compatibility": {
+      "description": "Compatibility problems",
+      "subtypes": ["hardware", "software", "OS", "driver"],
+      "keywords": ["incompatible", "unsupported", "conflict"]
+    },
+    "power": {
+      "description": "Power management issues",
+      "subtypes": ["battery", "thermal", "sleep/wake", "idle"],
+      "keywords": ["power", "battery", "thermal", "suspend", "resume"]
+    }
+  }
+}

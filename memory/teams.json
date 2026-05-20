@@ -1,0 +1,73 @@
+{
+  "teams": {
+    "cpu-team": {
+      "name": "CPU Team",
+      "description": "Handles CPU, microcode, and processor-related bugs",
+      "lead": null,
+      "members": [],
+      "specializations": ["microcode", "cache", "branch-prediction", "speculative-execution"],
+      "escalation_path": ["security-team"]
+    },
+    "graphics-team": {
+      "name": "Graphics Team",
+      "description": "Handles GPU, display, and graphics driver bugs",
+      "lead": null,
+      "members": [],
+      "specializations": ["gpu", "drm", "vulkan", "opengl", "display"],
+      "escalation_path": ["driver-team"]
+    },
+    "firmware-team": {
+      "name": "Firmware Team",
+      "description": "Handles BIOS, UEFI, and firmware bugs",
+      "lead": null,
+      "members": [],
+      "specializations": ["bios", "uefi", "smc", "ec", "acpi"],
+      "escalation_path": ["security-team"]
+    },
+    "driver-team": {
+      "name": "Driver Team",
+      "description": "Handles kernel modules and driver bugs",
+      "lead": null,
+      "members": [],
+      "specializations": ["kernel-module", "pci", "usb", "nvme"],
+      "escalation_path": ["kernel-team"]
+    },
+    "kernel-team": {
+      "name": "Kernel Team",
+      "description": "Handles core kernel bugs",
+      "lead": null,
+      "members": [],
+      "specializations": ["scheduler", "mm", "syscall", "vfs"],
+      "escalation_path": ["security-team"]
+    },
+    "security-team": {
+      "name": "Security Team",
+      "description": "Handles all security vulnerabilities",
+      "lead": null,
+      "members": [],
+      "specializations": ["cve", "vulnerability", "exploit", "disclosure"],
+      "escalation_path": []
+    },
+    "intel-specialists": {
+      "name": "Intel Specialists",
+      "description": "Intel-specific expertise",
+      "lead": null,
+      "members": [],
+      "specializations": ["intel", "xeon", "skylake", "icelake"],
+      "escalation_path": ["cpu-team"]
+    },
+    "amd-specialists": {
+      "name": "AMD Specialists",
+      "description": "AMD-specific expertise",
+      "lead": null,
+      "members": [],
+      "specializations": ["amd", "ryzen", "epyc", "zen"],
+      "escalation_path": ["cpu-team"]
+    }
+  },
+  "routing_rules": {
+    "default_team": "general-team",
+    "security_override": true,
+    "chip_family_override": true
+  }
+}

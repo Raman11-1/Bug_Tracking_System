@@ -1,0 +1,829 @@
+"""Bug Tracking Dashboard - Interactive UI with Claude-powered backend."""
+
+import streamlit as st
+import asyncio
+import sys
+import os
+from pathlib import Path
+from datetime import datetime
+
+project_root = Path(__file__).parent.parent
+sys.path.insert(0, str(project_root))
+
+# Load environment variables from .env
+from dotenv import load_dotenv
+load_dotenv(project_root / ".env")
+
+# Force reload of API modules to pick up changes
+import importlib
+
+import plotly.express as px
+import plotly.graph_objects as go
+import pandas as pd
+
+st.set_page_config(
+    page_title="Bug Tracking System",
+    page_icon="🐛",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+st.markdown("""
+<style>
+    .main-header {
+        font-size: 2.5rem;
+        font-weight: bold;
+        color: #1E88E5;
+        text-align: center;
+        margin-bottom: 1rem;
+    }
+    .step-indicator {
+        background: linear-gradient(90deg, #1E88E5, #42A5F5);
+        color: white;
+        padding: 0.5rem 1rem;
+        border-radius: 20px;
+        font-weight: bold;
+        display: inline-block;
+        margin-bottom: 1rem;
+    }
+    .success-box {
+        background-color: #E8F5E9;
+        border-left: 4px solid #4CAF50;
+        padding: 1rem;
+        border-radius: 5px;
+        margin: 1rem 0;
+    }
+    .info-box {
+        background-color: #E3F2FD;
+        border-left: 4px solid #1E88E5;
+        padding: 1rem;
+        border-radius: 5px;
+        margin: 1rem 0;
+    }
+    .warning-box {
+        background-color: #FFF3E0;
+        border-left: 4px solid #FF9800;
+        padding: 1rem;
+        border-radius: 5px;
+        margin: 1rem 0;
+    }
+    .metric-card {
+        background-color: #F5F5F5;
+        border-radius: 10px;
+        padding: 1rem;
+        text-align: center;
+    }
+    .stButton > button {
+        width: 100%;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+
+# Initialize session state
+if "step" not in st.session_state:
+    st.session_state.step = 1
+if "imported_bugs" not in st.session_state:
+    st.session_state.imported_bugs = []
+if "triaged_bugs" not in st.session_state:
+    st.session_state.triaged_bugs = []
+if "explanations" not in st.session_state:
+    st.session_state.explanations = []
+if "import_results" not in st.session_state:
+    st.session_state.import_results = None
+if "triage_results" not in st.session_state:
+    st.session_state.triage_results = None
+
+
+async def import_bugs_from_source(source: str, limit: int) -> dict:
+    """Import bugs using the data import skill with auto-offset."""
+    from src.bug_tracker.database.connection import get_db_connection
+    from src.bug_tracker.database.repositories import BugRepository
+
+    results = {"fetched": 0, "created": 0, "duplicates": 0, "bugs": []}
+
+    try:
+        # First, calculate offset from existing bugs
+        offset = 0
+        async with get_db_connection() as db:
+            bug_repo = BugRepository(db)
+            existing_bugs = await bug_repo.list_bugs(limit=1000)
+            if source == "nvd":
+                offset = sum(1 for b in existing_bugs if b.source.value == "nvd")
+            else:
+                offset = sum(1 for b in existing_bugs if b.source.value == "github")
+
+        # Fetch bugs from API with offset (outside of DB connection)
+        bugs_to_process = []
+
+        if source == "nvd":
+            import api.nvd.client as nvd_module
+            importlib.reload(nvd_module)
+            client = nvd_module.NVDClient()
+            async for bug in client.fetch_cves(keywords=["Intel", "AMD", "ARM"], limit=limit, offset=offset):
+                bugs_to_process.append(bug)
+                results["fetched"] += 1
+
+        elif source == "github":
+            import api.github.client as github_module
+            importlib.reload(github_module)
+            # Use GitHub token from environment if available
+            github_token = os.environ.get("GITHUB_TOKEN")
+            client = github_module.GitHubClient(token=github_token)
+            async for bug in client.fetch_issues("intel", "linux-intel-lts", limit=limit, offset=offset):
+                bugs_to_process.append(bug)
+                results["fetched"] += 1
+
+        # Now save to database with context manager
+        async with get_db_connection() as db:
+            bug_repo = BugRepository(db)
+
+            for bug in bugs_to_process:
+                try:
+                    existing = await bug_repo.get_by_external_id(bug.external_id, bug.source.value)
+                    if existing:
+                        results["duplicates"] += 1
+                        continue
+                    await bug_repo.create(bug)
+                    results["created"] += 1
+                    results["bugs"].append(bug)
+                except Exception as e:
+                    # Log but continue
+                    pass
+
+    except Exception as e:
+        results["error"] = str(e)
+
+    return results
+
+
+async def run_triage_on_bugs(bugs: list) -> list:
+    """Run Claude-powered triage on bugs using the TriageAgent."""
+    from scripts.agents.triage_agent import TriageAgent
+
+    agent = TriageAgent()
+    triage_results = []
+
+    for bug in bugs:
+        try:
+            # First get triage result without applying
+            result = await agent.triage_bug(bug, auto_apply=False)
+            triage_results.append({
+                "bug": bug,
+                "triage": result,
+                "success": True
+            })
+
+            # Then try to apply to database separately
+            try:
+                await agent._apply_triage(bug.id, result)
+            except Exception as db_error:
+                # Log but don't fail - we still have the result
+                pass
+
+        except Exception as e:
+            triage_results.append({
+                "bug": bug,
+                "error": str(e),
+                "success": False
+            })
+
+    return triage_results
+
+
+async def get_ai_explanations(triaged_bugs: list) -> list:
+    """Get AI explanations for bug classifications using BugExplainSkill (via MCP server logic)."""
+    explanations = []
+
+    try:
+        # Use the same skill that MCP server uses
+        sys.path.insert(0, str(project_root / ".claude" / "skills" / "bug-explain" / "Scripts"))
+        from bug_explain import BugExplainSkill
+
+        skill = BugExplainSkill()
+
+        for item in triaged_bugs:
+            if not item.get("success"):
+                continue
+
+            bug = item["bug"]
+
+            try:
+                # Use the skill's explain_bug method directly - returns dict
+                exp = skill.explain_bug(bug)
+
+                # Parse confidence strings to floats
+                def parse_conf(conf_str):
+                    if isinstance(conf_str, str):
+                        return float(conf_str.rstrip('%')) / 100
+                    return conf_str
+
+                # Build explanation dict
+                explanations.append({
+                    "bug_id": bug.id,
+                    "bug_title": bug.title,
+                    "explanation": {
+                        "summary": f"{exp['severity']['value']} severity {exp['chip_family']['value']} {exp['component']['value']} {exp['category']['value']} bug",
+                        "overall_confidence": (
+                            parse_conf(exp['severity']['confidence']) +
+                            parse_conf(exp['chip_family']['confidence']) +
+                            parse_conf(exp['component']['confidence']) +
+                            parse_conf(exp['category']['confidence'])
+                        ) / 4,
+                        "severity": {
+                            "value": exp['severity']['value'],
+                            "confidence": parse_conf(exp['severity']['confidence']),
+                            "evidence": exp['severity']['evidence'],
+                            "reasoning": exp['severity']['reasoning']
+                        },
+                        "component": {
+                            "value": exp['component']['value'],
+                            "confidence": parse_conf(exp['component']['confidence']),
+                            "evidence": exp['component']['evidence'],
+                            "reasoning": exp['component']['reasoning']
+                        },
+                        "chip_family": {
+                            "value": exp['chip_family']['value'],
+                            "confidence": parse_conf(exp['chip_family']['confidence']),
+                            "evidence": exp['chip_family']['evidence'],
+                            "reasoning": exp['chip_family']['reasoning']
+                        },
+                        "category": {
+                            "value": exp['category']['value'],
+                            "confidence": parse_conf(exp['category']['confidence']),
+                            "evidence": exp['category']['evidence'],
+                            "reasoning": exp['category']['reasoning']
+                        },
+                        "is_security_bug": exp.get('is_security_bug', False),
+                        "needs_review": exp.get('needs_review', False)
+                    },
+                    "success": True
+                })
+            except Exception as e:
+                explanations.append({
+                    "bug_id": bug.id,
+                    "bug_title": bug.title,
+                    "error": str(e),
+                    "success": False
+                })
+
+    except ImportError as e:
+        for item in triaged_bugs:
+            if item.get("success"):
+                explanations.append({
+                    "bug_id": item["bug"].id,
+                    "bug_title": item["bug"].title,
+                    "error": f"BugExplainSkill import failed: {str(e)}",
+                    "success": False
+                })
+    except Exception as e:
+        for item in triaged_bugs:
+            if item.get("success"):
+                explanations.append({
+                    "bug_id": item["bug"].id,
+                    "bug_title": item["bug"].title,
+                    "error": f"Error: {str(e)}",
+                    "success": False
+                })
+
+    return explanations
+
+
+async def get_database_stats() -> dict:
+    """Get current database statistics."""
+    try:
+        from src.bug_tracker.database.connection import get_db_connection
+
+        async with get_db_connection() as db:
+            total = await db.fetchone("SELECT COUNT(*) as count FROM bugs")
+            by_status = await db.fetchall("SELECT status, COUNT(*) as count FROM bugs GROUP BY status")
+            by_severity = await db.fetchall("SELECT severity, COUNT(*) as count FROM bugs GROUP BY severity")
+            by_chip = await db.fetchall("SELECT chip_family, COUNT(*) as count FROM bugs GROUP BY chip_family")
+            by_source = await db.fetchall("SELECT source, COUNT(*) as count FROM bugs GROUP BY source")
+            recent = await db.fetchall("SELECT * FROM bugs ORDER BY created_at DESC LIMIT 20")
+
+            return {
+                "total": total["count"] if total else 0,
+                "by_status": {r["status"]: r["count"] for r in by_status},
+                "by_severity": {r["severity"]: r["count"] for r in by_severity},
+                "by_chip": {r["chip_family"]: r["count"] for r in by_chip if r["chip_family"]},
+                "by_source": {r["source"]: r["count"] for r in by_source},
+                "recent_bugs": recent
+            }
+    except Exception as e:
+        return {"total": 0, "by_status": {}, "by_severity": {}, "by_chip": {}, "by_source": {}, "recent_bugs": [], "error": str(e)}
+
+
+def render_sidebar():
+    """Render sidebar with workflow steps."""
+    with st.sidebar:
+        st.markdown("## 🐛 Bug Tracker")
+        st.markdown("---")
+
+        st.markdown("### Workflow Steps")
+
+        steps = [
+            ("1️⃣", "Select Source", st.session_state.step >= 1),
+            ("2️⃣", "Import Bugs", st.session_state.step >= 2),
+            ("3️⃣", "Triage & Classify", st.session_state.step >= 3),
+            ("4️⃣", "AI Explanations", st.session_state.step >= 4),
+            ("5️⃣", "Dashboard", st.session_state.step >= 5),
+        ]
+
+        for emoji, name, completed in steps:
+            if completed:
+                st.markdown(f"✅ {emoji} **{name}**")
+            else:
+                st.markdown(f"⬜ {emoji} {name}")
+
+        st.markdown("---")
+
+        if st.button("🔄 Reset Workflow", use_container_width=True):
+            st.session_state.step = 1
+            st.session_state.imported_bugs = []
+            st.session_state.triaged_bugs = []
+            st.session_state.explanations = []
+            st.session_state.import_results = None
+            st.session_state.triage_results = None
+            st.rerun()
+
+        if st.button("🗑️ Clear Database", use_container_width=True):
+            async def clear_db():
+                from src.bug_tracker.database.connection import get_db_connection
+                async with get_db_connection() as db:
+                    await db.execute("DELETE FROM comments")
+                    await db.execute("DELETE FROM history")
+                    await db.execute("DELETE FROM triage_results")
+                    await db.execute("DELETE FROM bugs")
+                return True
+            asyncio.run(clear_db())
+            st.session_state.step = 1
+            st.session_state.imported_bugs = []
+            st.session_state.triaged_bugs = []
+            st.session_state.explanations = []
+            st.success("Database cleared!")
+            st.rerun()
+
+        if st.button("📊 Skip to Dashboard", use_container_width=True):
+            st.session_state.step = 5
+            st.rerun()
+
+        st.markdown("---")
+        st.markdown("### Backend Services")
+        st.markdown("""
+        - 🤖 **Claude AI** - Triage & Explanations
+        - 🔧 **MCP Server** - Database Operations
+        - 📡 **APIs** - NVD & GitHub
+        """)
+
+
+def render_step_1():
+    """Step 1: Select data source."""
+    st.markdown('<p class="step-indicator">Step 1 of 5</p>', unsafe_allow_html=True)
+    st.markdown("## 📥 Select Data Source")
+
+    st.markdown("""
+    Choose where to import bug data from. Each source provides different types of bugs:
+    """)
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.markdown("### 🔒 NVD (CVE Database)")
+        st.markdown("""
+        **National Vulnerability Database**
+        - Security vulnerabilities (CVEs)
+        - CVSS severity scores
+        - Chip-related security issues
+        - Intel, AMD, ARM vulnerabilities
+        """)
+        if st.button("Select NVD", key="select_nvd", use_container_width=True, type="primary"):
+            st.session_state.selected_source = "nvd"
+            st.session_state.step = 2
+            st.rerun()
+
+    with col2:
+        st.markdown("### 🐙 GitHub Issues")
+        st.markdown("""
+        **Intel Linux Repository**
+        - Kernel bugs and issues
+        - Driver problems
+        - Hardware compatibility
+        - Community-reported bugs
+        """)
+        if st.button("Select GitHub", key="select_github", use_container_width=True, type="primary"):
+            st.session_state.selected_source = "github"
+            st.session_state.step = 2
+            st.rerun()
+
+
+def render_step_2():
+    """Step 2: Import bugs."""
+    st.markdown('<p class="step-indicator">Step 2 of 5</p>', unsafe_allow_html=True)
+
+    source = st.session_state.get("selected_source", "nvd")
+    source_name = "NVD (CVE Database)" if source == "nvd" else "GitHub Issues"
+
+    st.markdown(f"## 📥 Import from {source_name}")
+
+    col1, col2 = st.columns([2, 1])
+
+    with col1:
+        bug_count = st.slider(
+            "Number of bugs to import:",
+            min_value=1,
+            max_value=20,
+            value=5,
+            help="Select how many bugs to fetch from the API"
+        )
+
+        st.markdown(f"""
+        <div class="info-box">
+        <strong>What happens when you import:</strong>
+        <ol>
+        <li>Fetches {bug_count} bugs from {source_name} API</li>
+        <li>Stores raw bug data in SQLite database</li>
+        <li>Checks for duplicates (skips existing bugs)</li>
+        <li>Prepares bugs for AI-powered triage</li>
+        </ol>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with col2:
+        st.markdown("### Selected Source")
+        if source == "nvd":
+            st.info("🔒 NVD CVE Database")
+        else:
+            st.info("🐙 GitHub: intel/linux-intel-lts")
+
+    col1, col2, col3 = st.columns([1, 2, 1])
+
+    with col1:
+        if st.button("⬅️ Back", use_container_width=True):
+            st.session_state.step = 1
+            st.rerun()
+
+    with col2:
+        if st.button(f"🚀 Import {bug_count} Bugs", use_container_width=True, type="primary"):
+            with st.spinner(f"Importing bugs from {source_name}..."):
+                results = asyncio.run(import_bugs_from_source(source, bug_count))
+                st.session_state.import_results = results
+                st.session_state.imported_bugs = results.get("bugs", [])
+
+                if results.get("error"):
+                    st.error(f"Error: {results['error']}")
+                elif results.get("created", 0) > 0 or results.get("bugs"):
+                    st.session_state.step = 3
+                    st.rerun()
+                else:
+                    st.warning("No new bugs to import (all duplicates)")
+
+    with col3:
+        pass
+
+    if st.session_state.import_results:
+        results = st.session_state.import_results
+        st.markdown("### Import Results")
+        col1, col2, col3 = st.columns(3)
+        col1.metric("Fetched", results.get("fetched", 0))
+        col2.metric("Created", results.get("created", 0))
+        col3.metric("Duplicates", results.get("duplicates", 0))
+
+        # If all duplicates, offer to triage pending bugs instead
+        if results.get("duplicates", 0) > 0 and results.get("created", 0) == 0:
+            st.markdown("---")
+            if st.button("🔍 Triage Existing Untriaged Bugs Instead", use_container_width=True, type="primary"):
+                async def load_untriaged():
+                    from src.bug_tracker.database.connection import get_db_connection
+                    from src.bug_tracker.database.repositories import BugRepository
+                    async with get_db_connection() as db:
+                        repo = BugRepository(db)
+                        return await repo.get_untriaged(limit=10)
+                bugs = asyncio.run(load_untriaged())
+                if bugs:
+                    st.session_state.imported_bugs = bugs
+                    st.session_state.step = 3
+                    st.rerun()
+                else:
+                    st.info("No untriaged bugs in database. Try clearing database and importing fresh.")
+
+
+def render_step_3():
+    """Step 3: Triage and classify bugs."""
+    st.markdown('<p class="step-indicator">Step 3 of 5</p>', unsafe_allow_html=True)
+    st.markdown("## 🔍 Triage & Classify Bugs")
+
+    bugs = st.session_state.imported_bugs
+
+    if not bugs:
+        st.warning("No bugs to triage. Please import bugs first.")
+        if st.button("⬅️ Back to Import"):
+            st.session_state.step = 2
+            st.rerun()
+        return
+
+    st.markdown(f"""
+    <div class="info-box">
+    <strong>Claude AI Triage Process:</strong>
+    <ul>
+    <li>🎯 <strong>Severity Analysis</strong> - Determines Critical/High/Medium/Low based on CVSS + context</li>
+    <li>🔧 <strong>Component Detection</strong> - Identifies CPU/GPU/Firmware/Driver affected</li>
+    <li>💻 <strong>Chip Family</strong> - Maps to Intel/AMD/ARM/NVIDIA/Qualcomm</li>
+    <li>📁 <strong>Category</strong> - Security/Stability/Performance/Compatibility</li>
+    <li>👥 <strong>Team Routing</strong> - Suggests appropriate engineering team</li>
+    </ul>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown(f"### {len(bugs)} Bugs Ready for Triage")
+
+    bug_df = pd.DataFrame([{
+        "ID": b.external_id or b.id[:8],
+        "Title": b.title[:50] + "..." if len(b.title) > 50 else b.title,
+        "Source": b.source.value if hasattr(b.source, 'value') else str(b.source),
+        "CVSS": b.cvss_score or "N/A"
+    } for b in bugs])
+
+    st.dataframe(bug_df, use_container_width=True, hide_index=True)
+
+    col1, col2, col3 = st.columns([1, 2, 1])
+
+    with col1:
+        if st.button("⬅️ Back", use_container_width=True):
+            st.session_state.step = 2
+            st.rerun()
+
+    with col2:
+        if st.button("🤖 Run AI Triage", use_container_width=True, type="primary"):
+            with st.spinner("Running Claude-powered triage on all bugs..."):
+                progress = st.progress(0)
+                status = st.empty()
+
+                triage_results = asyncio.run(run_triage_on_bugs(bugs))
+                st.session_state.triaged_bugs = triage_results
+
+                progress.progress(100)
+                status.success(f"Triaged {len(triage_results)} bugs!")
+
+                st.session_state.step = 4
+                st.rerun()
+
+    with col3:
+        pass
+
+
+def render_step_4():
+    """Step 4: AI Explanations."""
+    st.markdown('<p class="step-indicator">Step 4 of 5</p>', unsafe_allow_html=True)
+    st.markdown("## 🧠 AI-Powered Explanations")
+
+    triaged = st.session_state.triaged_bugs
+
+    if not triaged:
+        st.warning("No triaged bugs. Please run triage first.")
+        if st.button("⬅️ Back to Triage"):
+            st.session_state.step = 3
+            st.rerun()
+        return
+
+    st.markdown(f"""
+    <div class="info-box">
+    <strong>Explainer Agent (Claude AI):</strong>
+    <p>The Explainer Agent uses Claude to analyze each bug and explain WHY it was classified the way it was. This provides:</p>
+    <ul>
+    <li>📝 Evidence extracted from bug description</li>
+    <li>📏 Rules that were applied</li>
+    <li>🎯 Confidence scores for each decision</li>
+    <li>🔄 Alternative classifications considered</li>
+    </ul>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown(f"### {len(triaged)} Triaged Bugs")
+
+    results_df = pd.DataFrame([{
+        "Bug": item["bug"].title[:40] + "..." if len(item["bug"].title) > 40 else item["bug"].title,
+        "Severity": item["triage"].suggested_severity.value if item.get("success") else "Error",
+        "Component": item["triage"].suggested_component.value if item.get("success") else "Error",
+        "Chip": item["triage"].suggested_chip_family.value if item.get("success") and item["triage"].suggested_chip_family else "Unknown",
+        "Team": item["triage"].suggested_team if item.get("success") else "N/A"
+    } for item in triaged])
+
+    st.dataframe(results_df, use_container_width=True, hide_index=True)
+
+    col1, col2, col3 = st.columns([1, 2, 1])
+
+    with col1:
+        if st.button("⬅️ Back", use_container_width=True):
+            st.session_state.step = 3
+            st.rerun()
+
+    with col2:
+        if st.button("💡 Generate AI Explanations", use_container_width=True, type="primary"):
+            with st.spinner("Claude is analyzing classifications..."):
+                explanations = asyncio.run(get_ai_explanations(triaged))
+                st.session_state.explanations = explanations
+                st.session_state.step = 5
+                st.rerun()
+
+    with col3:
+        if st.button("Skip ➡️", use_container_width=True):
+            st.session_state.step = 5
+            st.rerun()
+
+
+def render_step_5():
+    """Step 5: Final Dashboard."""
+    st.markdown('<p class="step-indicator">Step 5 of 5 - Dashboard</p>', unsafe_allow_html=True)
+    st.markdown("## 📊 Bug Tracking Dashboard")
+
+    stats = asyncio.run(get_database_stats())
+
+    # Metrics row
+    col1, col2, col3, col4 = st.columns(4)
+
+    with col1:
+        st.metric("Total Bugs", stats["total"])
+    with col2:
+        triaged_count = stats["by_status"].get("triaged", 0)
+        st.metric("Triaged", triaged_count)
+    with col3:
+        new_count = stats["by_status"].get("new", 0)
+        st.metric("New (Pending)", new_count)
+    with col4:
+        critical = stats["by_severity"].get("critical", 0) + stats["by_severity"].get("high", 0)
+        st.metric("Critical/High", critical)
+
+    st.markdown("---")
+
+    # Charts
+    if stats["total"] > 0:
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            if stats["by_severity"]:
+                fig = px.pie(
+                    values=list(stats["by_severity"].values()),
+                    names=list(stats["by_severity"].keys()),
+                    title="By Severity",
+                    color_discrete_map={
+                        "critical": "#F44336",
+                        "high": "#FF5722",
+                        "medium": "#FF9800",
+                        "low": "#4CAF50",
+                        "info": "#2196F3"
+                    }
+                )
+                fig.update_layout(height=300)
+                st.plotly_chart(fig, use_container_width=True)
+
+        with col2:
+            if stats["by_chip"]:
+                fig = px.bar(
+                    x=list(stats["by_chip"].keys()),
+                    y=list(stats["by_chip"].values()),
+                    title="By Chip Family",
+                    color=list(stats["by_chip"].keys())
+                )
+                fig.update_layout(height=300, showlegend=False)
+                st.plotly_chart(fig, use_container_width=True)
+
+        with col3:
+            if stats["by_source"]:
+                fig = px.pie(
+                    values=list(stats["by_source"].values()),
+                    names=list(stats["by_source"].keys()),
+                    title="By Source"
+                )
+                fig.update_layout(height=300)
+                st.plotly_chart(fig, use_container_width=True)
+
+        st.markdown("---")
+
+        # AI Explanations Section
+        if st.session_state.explanations:
+            st.markdown("### 🧠 AI Classification Explanations")
+
+            for exp in st.session_state.explanations:
+                if exp.get("success") and exp.get("explanation"):
+                    explanation = exp["explanation"]
+                    with st.expander(f"📋 {exp['bug_title'][:60]}...", expanded=False):
+                        # Handle both dict and object access
+                        summary = explanation.get("summary", "") if isinstance(explanation, dict) else explanation.summary
+                        confidence = explanation.get("overall_confidence", 0) if isinstance(explanation, dict) else explanation.overall_confidence
+
+                        st.markdown(f"**Summary:** {summary}")
+                        st.markdown(f"**Overall Confidence:** {confidence:.0%}")
+
+                        col1, col2 = st.columns(2)
+
+                        # Get severity data
+                        sev = explanation.get("severity", {}) if isinstance(explanation, dict) else explanation.severity
+                        sev_value = sev.get("value", "") if isinstance(sev, dict) else sev.value
+                        sev_conf = sev.get("confidence", 0) if isinstance(sev, dict) else sev.confidence
+                        sev_evidence = sev.get("evidence", []) if isinstance(sev, dict) else sev.evidence
+                        sev_reasoning = sev.get("reasoning", "") if isinstance(sev, dict) else sev.reasoning
+
+                        with col1:
+                            st.markdown("**Severity Analysis:**")
+                            st.markdown(f"- Value: `{sev_value}`")
+                            st.markdown(f"- Confidence: {sev_conf:.0%}" if isinstance(sev_conf, float) else f"- Confidence: {sev_conf}")
+                            st.markdown(f"- Evidence: {', '.join(sev_evidence[:3]) if sev_evidence else 'N/A'}")
+                            st.markdown(f"- Reasoning: {sev_reasoning}")
+
+                        # Get component data
+                        comp = explanation.get("component", {}) if isinstance(explanation, dict) else explanation.component
+                        comp_value = comp.get("value", "") if isinstance(comp, dict) else comp.value
+                        comp_conf = comp.get("confidence", 0) if isinstance(comp, dict) else comp.confidence
+                        comp_reasoning = comp.get("reasoning", "") if isinstance(comp, dict) else comp.reasoning
+
+                        with col2:
+                            st.markdown("**Component Analysis:**")
+                            st.markdown(f"- Value: `{comp_value}`")
+                            st.markdown(f"- Confidence: {comp_conf:.0%}" if isinstance(comp_conf, float) else f"- Confidence: {comp_conf}")
+                            st.markdown(f"- Reasoning: {comp_reasoning}")
+
+                        # Get chip family data
+                        chip = explanation.get("chip_family", {}) if isinstance(explanation, dict) else explanation.chip_family
+                        chip_value = chip.get("value", "") if isinstance(chip, dict) else chip.value
+                        chip_reasoning = chip.get("reasoning", "") if isinstance(chip, dict) else chip.reasoning
+
+                        st.markdown("**Chip Family:**")
+                        st.markdown(f"- Value: `{chip_value}`")
+                        st.markdown(f"- Reasoning: {chip_reasoning}")
+                elif not exp.get("success"):
+                    with st.expander(f"⚠️ {exp['bug_title'][:60]}...", expanded=False):
+                        st.warning(f"Could not generate explanation: {exp.get('error', 'Unknown error')}")
+
+        st.markdown("---")
+
+        # Recent bugs table
+        st.markdown("### 📋 Recent Bugs")
+
+        if stats["recent_bugs"]:
+            df = pd.DataFrame(stats["recent_bugs"])
+            display_cols = ["external_id", "title", "severity", "chip_family", "component", "status", "team"]
+            available_cols = [c for c in display_cols if c in df.columns]
+            st.dataframe(df[available_cols], use_container_width=True, hide_index=True)
+
+    else:
+        st.info("No bugs in database yet. Start by importing some bugs!")
+        if st.button("🚀 Start Import Workflow", use_container_width=True, type="primary"):
+            st.session_state.step = 1
+            st.rerun()
+
+    st.markdown("---")
+
+    # Action buttons
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        if st.button("📥 Import More Bugs", use_container_width=True):
+            st.session_state.step = 1
+            st.rerun()
+
+    with col2:
+        if st.button("🔍 Triage Pending Bugs", use_container_width=True):
+            # Load untriaged bugs from database as Bug objects
+            async def load_untriaged():
+                from src.bug_tracker.database.connection import get_db_connection
+                from src.bug_tracker.database.repositories import BugRepository
+                async with get_db_connection() as db:
+                    repo = BugRepository(db)
+                    return await repo.get_untriaged(limit=10)
+
+            bugs = asyncio.run(load_untriaged())
+            if bugs:
+                st.session_state.imported_bugs = bugs
+                st.session_state.step = 3
+                st.rerun()
+            else:
+                st.info("No untriaged bugs found!")
+
+    with col3:
+        if st.button("🔄 Refresh Dashboard", use_container_width=True):
+            st.rerun()
+
+
+def main():
+    """Main application entry point."""
+    st.markdown('<p class="main-header">🐛 Bug Tracking System</p>', unsafe_allow_html=True)
+    st.markdown('<p style="text-align: center; color: #666;">Powered by Claude AI, MCP Server & Intelligent Agents</p>', unsafe_allow_html=True)
+
+    render_sidebar()
+
+    # Route to current step
+    if st.session_state.step == 1:
+        render_step_1()
+    elif st.session_state.step == 2:
+        render_step_2()
+    elif st.session_state.step == 3:
+        render_step_3()
+    elif st.session_state.step == 4:
+        render_step_4()
+    else:
+        render_step_5()
+
+
+if __name__ == "__main__":
+    main()

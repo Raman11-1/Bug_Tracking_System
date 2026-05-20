@@ -1,0 +1,57 @@
+[project]
+name = "bug-tracker"
+version = "0.1.0"
+description = "Semiconductor Bug Tracking System with MCP integration for Claude Code"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    # MCP Server
+    "mcp[cli]>=1.0.0",
+
+    # Database
+    "aiosqlite>=0.19.0",
+
+    # HTTP clients for API ingestion
+    "httpx>=0.27.0",
+
+    # Data validation
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+
+    # CLI
+    "typer>=0.12.0",
+    "rich>=13.0.0",
+
+    # Utilities
+    "python-dotenv>=1.0.0",
+    "structlog>=24.0.0",
+
+    # PDF generation (for reports)
+    "reportlab>=4.5.1",
+
+    # Frontend
+    "streamlit>=1.32.0",
+    "plotly>=5.18.0",
+
+    # LLM for Explainer Agent
+    "anthropic>=0.40.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=4.0.0",
+    "ruff>=0.4.0",
+]
+
+[project.scripts]
+bug-tracker = "bug_tracker.main:app"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

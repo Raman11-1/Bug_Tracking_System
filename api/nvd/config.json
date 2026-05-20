@@ -1,0 +1,59 @@
+{
+  "name": "National Vulnerability Database (NVD) API",
+  "enabled": true,
+  "base_url": "https://services.nvd.nist.gov/rest/json",
+  "version": "2.0",
+  "endpoints": {
+    "cves": "/cves/2.0",
+    "cve_by_id": "/cves/2.0?cveId={cve_id}",
+    "cpe": "/cpes/2.0"
+  },
+  "rate_limits": {
+    "without_api_key": {
+      "requests": 5,
+      "window_seconds": 30
+    },
+    "with_api_key": {
+      "requests": 50,
+      "window_seconds": 30
+    }
+  },
+  "search_keywords": {
+    "semiconductor": [
+      "Intel processor",
+      "AMD processor",
+      "ARM processor",
+      "microcode",
+      "CPU",
+      "firmware"
+    ],
+    "security": [
+      "Spectre",
+      "Meltdown",
+      "side-channel",
+      "cache timing",
+      "branch prediction"
+    ],
+    "components": [
+      "BIOS",
+      "UEFI",
+      "graphics driver",
+      "kernel module"
+    ]
+  },
+  "cvss_severity_mapping": {
+    "critical": {"min": 9.0, "max": 10.0},
+    "high": {"min": 7.0, "max": 8.9},
+    "medium": {"min": 4.0, "max": 6.9},
+    "low": {"min": 0.1, "max": 3.9}
+  },
+  "response_mapping": {
+    "external_id": "cve.id",
+    "title": "cve.id",
+    "description": "cve.descriptions[0].value",
+    "cvss_score": "cve.metrics.cvssMetricV31[0].cvssData.baseScore",
+    "cwe_id": "cve.weaknesses[0].description[0].value",
+    "published_date": "cve.published",
+    "modified_date": "cve.lastModified"
+  }
+}

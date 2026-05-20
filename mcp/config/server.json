@@ -1,0 +1,90 @@
+{
+  "name": "bug-tracker",
+  "version": "0.1.0",
+  "description": "Semiconductor Bug Tracking MCP Server",
+  "host": "localhost",
+  "port": 8765,
+  "tools": {
+    "crud": {
+      "create_bug": {
+        "description": "Create a new bug in the tracking system",
+        "parameters": ["title", "description", "severity", "component", "chip_family"]
+      },
+      "get_bug": {
+        "description": "Retrieve bug details by ID",
+        "parameters": ["bug_id"]
+      },
+      "update_bug": {
+        "description": "Update bug fields",
+        "parameters": ["bug_id", "fields"]
+      },
+      "delete_bug": {
+        "description": "Delete/archive a bug",
+        "parameters": ["bug_id"]
+      },
+      "add_comment": {
+        "description": "Add comment to a bug",
+        "parameters": ["bug_id", "content", "author"]
+      }
+    },
+    "workflow": {
+      "transition_bug": {
+        "description": "Change bug status",
+        "parameters": ["bug_id", "new_status", "reason"]
+      },
+      "assign_bug": {
+        "description": "Assign bug to user/team",
+        "parameters": ["bug_id", "assignee", "team"]
+      },
+      "resolve_bug": {
+        "description": "Mark bug as resolved",
+        "parameters": ["bug_id", "resolution", "comment"]
+      },
+      "close_bug": {
+        "description": "Close the bug",
+        "parameters": ["bug_id", "reason"]
+      },
+      "reopen_bug": {
+        "description": "Reopen a closed bug",
+        "parameters": ["bug_id", "reason"]
+      }
+    },
+    "query": {
+      "search_bugs": {
+        "description": "Full-text search across bugs",
+        "parameters": ["query", "filters", "limit"]
+      },
+      "list_bugs": {
+        "description": "List bugs with filters",
+        "parameters": ["status", "severity", "component", "limit", "offset"]
+      },
+      "get_bugs_by_chip": {
+        "description": "Get bugs for specific chip family",
+        "parameters": ["chip_family", "chip_model"]
+      },
+      "get_security_bugs": {
+        "description": "Get security-related bugs",
+        "parameters": ["severity_min", "cvss_min"]
+      }
+    },
+    "analytics": {
+      "get_bug_stats": {
+        "description": "Get summary statistics",
+        "parameters": ["date_range", "group_by"]
+      },
+      "get_severity_distribution": {
+        "description": "Bugs count by severity",
+        "parameters": ["filters"]
+      },
+      "get_resolution_time": {
+        "description": "Average time to resolution",
+        "parameters": ["date_range"]
+      }
+    }
+  },
+  "resources": {
+    "bug://list": "List all active bugs",
+    "bug://{id}": "Single bug details",
+    "bug://stats": "Current statistics"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "data_sources": {
+    "github": {
+      "name": "GitHub Issues API",
+      "type": "issue_tracker",
+      "config_path": "api/github/config.json",
+      "client_path": "api/github/client.py",
+      "description": "Import bugs from GitHub repositories",
+      "use_cases": [
+        "Linux kernel bugs",
+        "Intel/AMD driver issues",
+        "Open source project defects"
+      ]
+    },
+    "nvd": {
+      "name": "National Vulnerability Database",
+      "type": "vulnerability_database",
+      "config_path": "api/nvd/config.json",
+      "client_path": "api/nvd/client.py",
+      "description": "Import CVE vulnerabilities with CVSS scores",
+      "use_cases": [
+        "CPU vulnerabilities (Spectre, Meltdown)",
+        "Firmware security issues",
+        "Driver vulnerabilities"
+      ]
+    }
+  },
+  "import_priority": ["nvd", "github"],
+  "deduplication": {
+    "strategy": "external_id",
+    "fields_to_check": ["external_id", "title", "description_hash"]
+  },
+  "refresh_schedule": {
+    "nvd": "daily",
+    "github": "hourly"
+  }
+}
