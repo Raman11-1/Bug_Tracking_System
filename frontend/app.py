@@ -398,6 +398,12 @@ def render_sidebar():
             st.session_state.step = 5
             st.rerun()
 
+        if st.button("➕ Add Bug", width="stretch", type="primary" if st.session_state.step == 7 else "secondary"):
+            if st.session_state.step != 7:
+                st.session_state.prev_step = st.session_state.step
+            st.session_state.step = 7
+            st.rerun()
+
         if st.button("🔎 Bug Details", width="stretch", type="primary" if st.session_state.step == 6 else "secondary"):
             open_bug_details()
             st.rerun()
@@ -1061,7 +1067,7 @@ def render_bug_details():
             for h in d["history"]:
                 st.markdown(
                     f'<div class="change"><b>{esc(h["field_name"])}</b>: '
-                    f'{esc(h["old_value"] or "∅")} → <b>{esc(h["new_value"] or "∅")}</b>'
+                    f'{esc(h["old_value"] or "(empty)")} → <b>{esc(h["new_value"] or "(empty)")}</b>'
                     f' &nbsp;·&nbsp; {esc(h["changed_by"])} &nbsp;·&nbsp; {esc(_fmt_time(h["changed_at"]))}</div>',
                     unsafe_allow_html=True,
                 )
@@ -1077,6 +1083,211 @@ def render_bug_details():
                 st.markdown(f'**{esc(cmt["author"])}** · {esc(cmt["comment_type"])} · {esc(_fmt_time(cmt["created_at"]))}',
                             unsafe_allow_html=True)
                 st.text(cmt["content"])
+
+
+AUTO = "Auto (let triage decide)"
+
+
+async def create_manual_bug(form: dict) -> dict:
+    """Save a bug entered in the Add Bug form, triage it, then apply any values the user chose.
+
+    Returns {"bug_id", "applied", "confidence", "overrides", "error"}.
+    """
+    from src.bug_tracker.database.connection import get_db_connection
+    from src.bug_tracker.database.repositories import BugRepository
+    from src.bug_tracker.domain.entities import Bug
+    from src.bug_tracker.domain.enums import DataSource
+    from scripts.agents.triage_agent import TriageAgent
+
+    async with get_db_connection() as db:
+        repo = BugRepository(db)
+        if form["external_id"] and await repo.get_by_external_id(form["external_id"], DataSource.MANUAL.value):
+            return {"error": f'A manual bug with reference {form["external_id"]} already exists.'}
+        bug = Bug(
+            title=form["title"],
+            description=form["description"],
+            source=DataSource.MANUAL,
+            external_id=form["external_id"] or None,
+            cvss_score=form["cvss"],
+            cwe_id=form["cwe"] or None,
+            assignee=form["assignee"] or None,
+            tags=form["tags"],
+            metadata={"created_via": "web_form", "reported_by": form["reporter"] or "anonymous"},
+        )
+        await repo.create(bug)
+
+    out = {"bug_id": bug.id, "applied": False, "confidence": None, "overrides": {}, "error": None}
+
+    if form["run_triage"]:
+        agent = TriageAgent()
+        result = await agent.triage_bug(bug, auto_apply=False)
+        out["confidence"] = result.confidence_score
+        if result.confidence_score >= agent.AUTO_APPLY_THRESHOLD:
+            await agent._apply_triage(bug.id, result)
+            out["applied"] = True
+        else:
+            await agent.record_not_applied(bug.id, result)
+        suggested = {
+            "severity": result.suggested_severity.value,
+            "component": result.suggested_component.value,
+            "chip_family": result.suggested_chip_family.value if result.suggested_chip_family else None,
+            "category": result.suggested_category.value,
+            "team": result.suggested_team,
+        }
+    else:
+        suggested = {}
+
+    # Values the user picked win over triage; history records who set them and what triage said.
+    overrides = {k: v for k, v in form["manual"].items() if v is not None}
+    if overrides:
+        if "severity" in overrides:
+            sev_to_pri = {"critical": "p0", "high": "p1", "medium": "p2", "low": "p3", "info": "p4"}
+            overrides["priority"] = sev_to_pri[overrides["severity"]]
+        reporter = form["reporter"] or "web form user"
+        reasons = {}
+        for field, value in overrides.items():
+            if field == "priority":
+                reasons[field] = f"Follows the severity chosen manually ({overrides['severity'].upper()})."
+            elif field in suggested:
+                reasons[field] = (f"Set manually by {reporter} in the Add Bug form. "
+                                  f"Triage had suggested: {suggested[field] or '(none)'}.")
+            else:
+                reasons[field] = f"Set manually by {reporter} in the Add Bug form."
+        async with get_db_connection() as db:
+            await BugRepository(db).update(bug.id, dict(overrides), changed_by=f"web_form:{reporter}",
+                                           reasons=reasons)
+        out["overrides"] = overrides
+    return out
+
+
+def render_add_bug():
+    """Form to enter a bug by hand, then triage it like an imported one."""
+    from src.bug_tracker.domain.enums import Severity, Component, ChipFamily, BugCategory
+
+    prev = st.session_state.get("prev_step", 5)
+    back_col, _ = st.columns([1, 4])
+    with back_col:
+        if st.button("⬅️ Back", width="stretch", key="add_back"):
+            st.session_state.step = prev if prev != 7 else 5
+            st.rerun()
+
+    st.markdown('<p class="step-indicator">➕ Add a Bug Manually</p>', unsafe_allow_html=True)
+
+    done = st.session_state.get("added_bug")
+    if done:
+        st.success(f'Bug saved. Bug ID: {done["bug_id"]}')
+        if done["confidence"] is not None:
+            if done["applied"]:
+                st.info(f'Triage applied (confidence {done["confidence"]:.0%}). '
+                        "Every decision and its reason is on the Bug Details page.")
+            else:
+                st.warning(f'Triage confidence {done["confidence"]:.0%} is below 70%, so the bug stays NEW '
+                           "and triage only saved suggestions. Add more detail to the description "
+                           "(chip, component, symptoms) for a confident triage.")
+        if done["overrides"]:
+            st.caption("Values you set manually: " + ", ".join(f"{k} = {v}" for k, v in done["overrides"].items()))
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("🔎 Open in Bug Details", width="stretch", type="primary", key="add_open"):
+                st.session_state.added_bug = None
+                open_bug_details(done["bug_id"])
+        with c2:
+            if st.button("➕ Add another bug", width="stretch", key="add_another"):
+                st.session_state.added_bug = None
+                st.rerun()
+        return
+
+    st.markdown("""
+    <div class="info-box">
+    Describe the bug. Triage then classifies it with the same rules as imported bugs and records
+    a reason for every decision. Leave the classification fields on <b>Auto</b> to let triage decide,
+    or pick a value to override it.
+    </div>
+    """, unsafe_allow_html=True)
+
+    def options(enum_cls):
+        return [AUTO] + [e.value for e in enum_cls]
+
+    with st.form("add_bug_form", clear_on_submit=False):
+        title = st.text_input("Title *", placeholder="e.g. Xeon server hangs after microcode update")
+        description = st.text_area(
+            "Description", height=140,
+            placeholder="What happens, on which chip/driver/firmware, how to reproduce, impact...")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            external_id = st.text_input("Reference (optional)", placeholder="e.g. TICKET-123 or CVE-2025-1234")
+        with c2:
+            cvss_text = st.text_input("CVSS score (optional)", placeholder="0.0 – 10.0")
+        with c3:
+            cwe = st.text_input("CWE (optional)", placeholder="e.g. CWE-787")
+        c4, c5, c6 = st.columns(3)
+        with c4:
+            reporter = st.text_input("Reported by", placeholder="your name")
+        with c5:
+            assignee = st.text_input("Assignee (optional)")
+        with c6:
+            tags_text = st.text_input("Tags (comma separated)")
+
+        st.markdown("**Classification**")
+        k1, k2, k3, k4 = st.columns(4)
+        with k1:
+            severity = st.selectbox("Severity", options(Severity))
+        with k2:
+            component = st.selectbox("Component", options(Component))
+        with k3:
+            chip = st.selectbox("Chip family", options(ChipFamily))
+        with k4:
+            category = st.selectbox("Category", options(BugCategory))
+        run_triage = st.checkbox("Run triage now", value=True,
+                                 help="Classify the bug and record the reason for every field.")
+        submitted = st.form_submit_button("💾 Save bug", type="primary", width="stretch")
+
+    if not submitted:
+        return
+
+    errors = []
+    if not title.strip():
+        errors.append("Title is required.")
+    cvss = None
+    if cvss_text.strip():
+        try:
+            cvss = float(cvss_text)
+            if not 0.0 <= cvss <= 10.0:
+                errors.append("CVSS must be between 0.0 and 10.0.")
+        except ValueError:
+            errors.append("CVSS must be a number, e.g. 7.5.")
+    cwe = cwe.strip().upper()
+    if cwe and not cwe.startswith("CWE-"):
+        cwe = f"CWE-{cwe}"
+    if errors:
+        for e in errors:
+            st.error(e)
+        return
+
+    form = {
+        "title": title.strip(),
+        "description": description.strip(),
+        "external_id": external_id.strip(),
+        "cvss": cvss,
+        "cwe": cwe,
+        "reporter": reporter.strip(),
+        "assignee": assignee.strip(),
+        "tags": [t.strip() for t in tags_text.split(",") if t.strip()],
+        "run_triage": run_triage,
+        "manual": {
+            "severity": None if severity == AUTO else severity,
+            "component": None if component == AUTO else component,
+            "chip_family": None if chip == AUTO else chip,
+            "category": None if category == AUTO else category,
+        },
+    }
+    with st.spinner("Saving and triaging..."):
+        result = asyncio.run(create_manual_bug(form))
+    if result.get("error"):
+        st.error(result["error"])
+        return
+    st.session_state.added_bug = result
+    st.rerun()
 
 
 def main():
@@ -1097,6 +1308,8 @@ def main():
         render_step_4()
     elif st.session_state.step == 6:
         render_bug_details()
+    elif st.session_state.step == 7:
+        render_add_bug()
     else:
         render_step_5()
 

@@ -48,10 +48,18 @@ class ClassificationEngine:
     def _load_patterns(self) -> dict:
         """Load classification patterns from reference files."""
         reference_path = Path(__file__).parent.parent.parent / "reference" / "chip_components.json"
+        patterns = self._default_patterns()
         if reference_path.exists():
-            with open(reference_path) as f:
-                return json.load(f)
-        return self._default_patterns()
+            with open(reference_path, encoding="utf-8") as f:
+                loaded = json.load(f)
+            # The file's sections replace the defaults; sections it lacks keep the default.
+            # (Previously a file without "severity_keywords" disabled keyword severity entirely.)
+            patterns.update(loaded)
+            if "components" in loaded:
+                patterns.pop("component_keywords", None)
+            if "bug_categories" in loaded:
+                patterns.pop("category_keywords", None)
+        return patterns
 
     def _default_patterns(self) -> dict:
         """Default patterns if config file not found."""

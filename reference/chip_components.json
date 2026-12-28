@@ -143,5 +143,12 @@
       "subtypes": ["battery", "thermal", "sleep/wake", "idle"],
       "keywords": ["power", "battery", "thermal", "suspend", "resume"]
     }
+  },
+  "severity_keywords": {
+    "_note": "Used only when a bug has no CVSS score. Checked from critical down; the first level with a match wins.",
+    "critical": ["remote code execution", "rce", "arbitrary code execution", "privilege escalation", "0-day", "zero-day", "actively exploited"],
+    "high": ["denial of service", "crash", "kernel panic", "panic", "hang", "data loss", "data corruption", "buffer overflow", "use-after-free", "out-of-bounds write", "security", "vulnerability"],
+    "medium": ["performance", "memory leak", "slow", "regression", "error", "incorrect", "fails"],
+    "low": ["cosmetic", "typo", "minor", "documentation", "warning message"]
   }
 }
