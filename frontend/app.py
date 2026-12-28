@@ -88,6 +88,19 @@ st.markdown("""
         font-size: 0.92rem;
     }
     .change { font-family: monospace; font-size: 0.9rem; }
+    .value-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        gap: 0.75rem;
+        margin-bottom: 1rem;
+    }
+    .value-card {
+        background: rgba(128, 128, 128, 0.10);
+        border-radius: 8px;
+        padding: 0.6rem 0.8rem;
+    }
+    .value-label { font-size: 0.8rem; opacity: 0.7; }
+    .value-text  { font-size: 1.15rem; font-weight: 600; overflow-wrap: anywhere; }
     .stButton > button {
         width: 100%;
     }
@@ -386,7 +399,7 @@ def render_sidebar():
             st.rerun()
 
         if st.button("🔎 Bug Details", width="stretch", type="primary" if st.session_state.step == 6 else "secondary"):
-            st.session_state.step = 6
+            open_bug_details()
             st.rerun()
 
         st.markdown("---")
@@ -560,7 +573,8 @@ def render_step_3():
     st.markdown(f"### {len(bugs)} Bugs Ready for Triage")
 
     bug_df = pd.DataFrame([{
-        "ID": b.external_id or b.id[:8],
+        "Bug ID": b.id,
+        "External ID": b.external_id or "-",
         "Title": b.title[:50] + "..." if len(b.title) > 50 else b.title,
         "Source": b.source.value if hasattr(b.source, 'value') else str(b.source),
         "CVSS": b.cvss_score or "N/A"
@@ -624,6 +638,8 @@ def render_step_4():
     st.markdown(f"### {len(triaged)} Triaged Bugs")
 
     results_df = pd.DataFrame([{
+        "Bug ID": item["bug"].id,
+        "External ID": item["bug"].external_id or "-",
         "Bug": item["bug"].title[:40] + "..." if len(item["bug"].title) > 40 else item["bug"].title,
         "Severity": item["triage"].suggested_severity.value if item.get("success") else "Error",
         "Component": item["triage"].suggested_component.value if item.get("success") else "Error",
@@ -729,7 +745,7 @@ def render_step_5():
             for exp in st.session_state.explanations:
                 if exp.get("success") and exp.get("explanation"):
                     explanation = exp["explanation"]
-                    with st.expander(f"📋 {exp['bug_title'][:60]}...", expanded=False):
+                    with st.expander(f"📋 {exp['bug_title'][:60]}  ·  Bug ID {exp['bug_id']}", expanded=False):
                         # Handle both dict and object access
                         summary = explanation.get("summary", "") if isinstance(explanation, dict) else explanation.summary
                         confidence = explanation.get("overall_confidence", 0) if isinstance(explanation, dict) else explanation.overall_confidence
@@ -774,7 +790,7 @@ def render_step_5():
                         st.markdown(f"- Value: `{chip_value}`")
                         st.markdown(f"- Reasoning: {chip_reasoning}")
                 elif not exp.get("success"):
-                    with st.expander(f"⚠️ {exp['bug_title'][:60]}...", expanded=False):
+                    with st.expander(f"⚠️ {exp['bug_title'][:60]}  ·  Bug ID {exp['bug_id']}", expanded=False):
                         st.warning(f"Could not generate explanation: {exp.get('error', 'Unknown error')}")
 
         st.markdown("---")
@@ -784,16 +800,16 @@ def render_step_5():
 
         if stats["recent_bugs"]:
             df = pd.DataFrame(stats["recent_bugs"])
-            display_cols = ["external_id", "title", "severity", "chip_family", "component", "status", "team", "triaged_at"]
+            display_cols = ["id", "external_id", "title", "severity", "chip_family", "component", "status", "team", "triaged_at"]
             available_cols = [c for c in display_cols if c in df.columns]
+            table = df[available_cols].rename(columns={"id": "bug_id"})
             st.caption("Click a row to open the bug's details, history and triage reasoning.")
             event = st.dataframe(
-                df[available_cols], width="stretch", hide_index=True,
+                table, width="stretch", hide_index=True,
                 on_select="rerun", selection_mode="single-row", key="recent_bugs_table",
             )
             if event and event.selection.rows:
-                st.session_state.detail_bug_id = df.iloc[event.selection.rows[0]]["id"]
-                st.session_state.step = 6
+                open_bug_details(df.iloc[event.selection.rows[0]]["id"])
                 st.rerun()
 
     else:
@@ -833,6 +849,24 @@ def render_step_5():
     with col3:
         if st.button("🔄 Refresh Dashboard", width="stretch"):
             st.rerun()
+
+
+def open_bug_details(bug_id: str | None = None):
+    """Switch to the Bug Details view, remembering where we came from for the Back button."""
+    if st.session_state.step != 6:
+        st.session_state.prev_step = st.session_state.step
+    if bug_id:
+        st.session_state.detail_bug_id = bug_id
+    st.session_state.step = 6
+    st.rerun()
+
+
+def leave_bug_details(step: int):
+    """Return from Bug Details. Clears the clicked row in Recent Bugs, otherwise the
+    still-selected row would send the user straight back here."""
+    st.session_state.pop("recent_bugs_table", None)
+    st.session_state.step = step
+    st.rerun()
 
 
 async def load_bug_list() -> list[dict]:
@@ -884,6 +918,15 @@ def render_bug_details():
     import html
     import json
 
+    back_col, dash_col, _ = st.columns([1, 1, 3])
+    with back_col:
+        prev = st.session_state.get("prev_step", 5)
+        if st.button("⬅️ Back", width="stretch", key="details_back"):
+            leave_bug_details(prev)
+    with dash_col:
+        if prev != 5 and st.button("📊 Dashboard", width="stretch", key="details_dashboard"):
+            leave_bug_details(5)
+
     st.markdown('<p class="step-indicator">🔎 Bug Details</p>', unsafe_allow_html=True)
 
     bugs = asyncio.run(load_bug_list())
@@ -894,7 +937,7 @@ def render_bug_details():
     # --- picker -----------------------------------------------------------
     col_search, col_status = st.columns([3, 1])
     with col_search:
-        query = st.text_input("Search", placeholder="CVE ID, GitHub issue or words in the title",
+        query = st.text_input("Search", placeholder="Bug ID, CVE ID, GitHub issue or words in the title",
                               key="detail_search").strip().lower()
     with col_status:
         status_filter = st.selectbox("Status", ["all", "new", "triaged", "in_progress", "resolved", "closed"],
@@ -903,7 +946,8 @@ def render_bug_details():
     shown = [
         b for b in bugs
         if (status_filter == "all" or b["status"] == status_filter)
-        and (not query or query in (b["external_id"] or "").lower() or query in (b["title"] or "").lower())
+        and (not query or query in b["id"].lower()
+             or query in (b["external_id"] or "").lower() or query in (b["title"] or "").lower())
     ]
     if not shown:
         st.warning("No bug matches that search.")
@@ -950,21 +994,32 @@ def render_bug_details():
     if link:
         st.markdown(f"[Open original ↗]({link})")
 
+    st.markdown("**Bug ID**: the same value is the `bug_id` in the history, comments and "
+                "triage_results tables. Copy it with the button on the right.")
+    st.code(bug["id"], language=None)
+
     with st.expander("Description", expanded=True):
         st.write(bug["description"] or "_No description._")
 
     # --- current values ---------------------------------------------------
     st.markdown("#### Current values")
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Component", (bug["component"] or "—").upper())
-    c2.metric("Chip family", bug["chip_family"] or "—")
-    c3.metric("Category", (bug["category"] or "—").upper())
-    c4.metric("Team", bug["team"] or "unassigned")
-    c5, c6, c7, c8 = st.columns(4)
-    c5.metric("CVSS", bug["cvss_score"] if bug["cvss_score"] is not None else "—")
-    c6.metric("CWE", bug["cwe_id"] or "—")
-    c7.metric("Published", _fmt_time(bug["created_at"])[:10])
-    c8.metric("Triaged", _fmt_time(bug["triaged_at"])[:16])
+    values = [
+        ("Component", (bug["component"] or "—").upper()),
+        ("Chip family", bug["chip_family"] or "—"),
+        ("Category", (bug["category"] or "—").upper()),
+        ("Team", bug["team"] or "unassigned"),
+        ("CVSS", bug["cvss_score"] if bug["cvss_score"] is not None else "—"),
+        ("CWE", bug["cwe_id"] or "—"),
+        ("Published", _fmt_time(bug["created_at"])[:10]),
+        ("Triaged", _fmt_time(bug["triaged_at"])[:16]),
+    ]
+    st.markdown(
+        '<div class="value-grid">' + "".join(
+            f'<div class="value-card"><div class="value-label">{esc(k)}</div>'
+            f'<div class="value-text">{esc(v)}</div></div>' for k, v in values
+        ) + "</div>",
+        unsafe_allow_html=True,
+    )
 
     tab_triage, tab_history, tab_comments = st.tabs([
         "🧠 Triage reasoning",
@@ -979,6 +1034,7 @@ def render_bug_details():
             st.info("This bug has not been triaged yet. Use **Triage Pending Bugs** on the dashboard.")
         else:
             applied = bool(t["auto_applied"])
+            st.caption(f'Triage result ID: {t["id"]}  ·  triaged {_fmt_time(t["triaged_at"])}')
             k1, k2, k3 = st.columns(3)
             k1.metric("Overall confidence", f'{(t["confidence_score"] or 0):.0%}')
             k2.metric("Applied to bug", "Yes" if applied else "No — needs review")
