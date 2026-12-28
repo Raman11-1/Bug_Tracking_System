@@ -89,7 +89,7 @@
     "GPU": {
       "description": "Graphics Processing Unit",
       "subcomponents": ["shader", "rasterizer", "video engine", "display controller"],
-      "keywords": ["gpu", "graphics", "display", "render", "shader"]
+      "keywords": ["gpu", "graphics", "display", "render", "shader", "drm", "i915", "amdgpu", "nouveau"]
     },
     "Firmware": {
       "description": "Low-level system firmware",
@@ -110,6 +110,11 @@
       "description": "Input/Output subsystem",
       "subcomponents": ["PCIe", "USB", "SATA", "NVMe"],
       "keywords": ["pcie", "usb", "sata", "nvme", "thunderbolt"]
+    },
+    "Kernel": {
+      "description": "Operating system kernel core (listed last: most Linux CVEs mention 'kernel', so any more specific component wins ties)",
+      "subcomponents": ["scheduler", "syscall", "locking"],
+      "keywords": ["kernel", "scheduler", "syscall"]
     }
   },
   "bug_categories": {

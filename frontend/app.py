@@ -338,7 +338,7 @@ def render_sidebar():
 
         st.markdown("---")
 
-        if st.button("🔄 Reset Workflow", use_container_width=True):
+        if st.button("🔄 Reset Workflow", width="stretch"):
             st.session_state.step = 1
             st.session_state.imported_bugs = []
             st.session_state.triaged_bugs = []
@@ -347,7 +347,7 @@ def render_sidebar():
             st.session_state.triage_results = None
             st.rerun()
 
-        if st.button("🗑️ Clear Database", use_container_width=True):
+        if st.button("🗑️ Clear Database", width="stretch"):
             async def clear_db():
                 from src.bug_tracker.database.connection import get_db_connection
                 async with get_db_connection() as db:
@@ -364,7 +364,7 @@ def render_sidebar():
             st.success("Database cleared!")
             st.rerun()
 
-        if st.button("📊 Skip to Dashboard", use_container_width=True):
+        if st.button("📊 Skip to Dashboard", width="stretch"):
             st.session_state.step = 5
             st.rerun()
 
@@ -397,7 +397,7 @@ def render_step_1():
         - Chip-related security issues
         - Intel, AMD, ARM vulnerabilities
         """)
-        if st.button("Select NVD", key="select_nvd", use_container_width=True, type="primary"):
+        if st.button("Select NVD", key="select_nvd", width="stretch", type="primary"):
             st.session_state.selected_source = "nvd"
             st.session_state.step = 2
             st.rerun()
@@ -411,7 +411,7 @@ def render_step_1():
         - Hardware compatibility
         - Community-reported bugs
         """)
-        if st.button("Select GitHub", key="select_github", use_container_width=True, type="primary"):
+        if st.button("Select GitHub", key="select_github", width="stretch", type="primary"):
             st.session_state.selected_source = "github"
             st.session_state.step = 2
             st.rerun()
@@ -459,12 +459,12 @@ def render_step_2():
     col1, col2, col3 = st.columns([1, 2, 1])
 
     with col1:
-        if st.button("⬅️ Back", use_container_width=True):
+        if st.button("⬅️ Back", width="stretch"):
             st.session_state.step = 1
             st.rerun()
 
     with col2:
-        if st.button(f"🚀 Import {bug_count} Bugs", use_container_width=True, type="primary"):
+        if st.button(f"🚀 Import {bug_count} Bugs", width="stretch", type="primary"):
             with st.spinner(f"Importing bugs from {source_name}..."):
                 results = asyncio.run(import_bugs_from_source(source, bug_count))
                 st.session_state.import_results = results
@@ -492,7 +492,7 @@ def render_step_2():
         # If all duplicates, offer to triage pending bugs instead
         if results.get("duplicates", 0) > 0 and results.get("created", 0) == 0:
             st.markdown("---")
-            if st.button("🔍 Triage Existing Untriaged Bugs Instead", use_container_width=True, type="primary"):
+            if st.button("🔍 Triage Existing Untriaged Bugs Instead", width="stretch", type="primary"):
                 async def load_untriaged():
                     from src.bug_tracker.database.connection import get_db_connection
                     from src.bug_tracker.database.repositories import BugRepository
@@ -544,17 +544,17 @@ def render_step_3():
         "CVSS": b.cvss_score or "N/A"
     } for b in bugs])
 
-    st.dataframe(bug_df, use_container_width=True, hide_index=True)
+    st.dataframe(bug_df, width="stretch", hide_index=True)
 
     col1, col2, col3 = st.columns([1, 2, 1])
 
     with col1:
-        if st.button("⬅️ Back", use_container_width=True):
+        if st.button("⬅️ Back", width="stretch"):
             st.session_state.step = 2
             st.rerun()
 
     with col2:
-        if st.button("🤖 Run AI Triage", use_container_width=True, type="primary"):
+        if st.button("🤖 Run AI Triage", width="stretch", type="primary"):
             with st.spinner("Running Claude-powered triage on all bugs..."):
                 progress = st.progress(0)
                 status = st.empty()
@@ -609,17 +609,17 @@ def render_step_4():
         "Team": item["triage"].suggested_team if item.get("success") else "N/A"
     } for item in triaged])
 
-    st.dataframe(results_df, use_container_width=True, hide_index=True)
+    st.dataframe(results_df, width="stretch", hide_index=True)
 
     col1, col2, col3 = st.columns([1, 2, 1])
 
     with col1:
-        if st.button("⬅️ Back", use_container_width=True):
+        if st.button("⬅️ Back", width="stretch"):
             st.session_state.step = 3
             st.rerun()
 
     with col2:
-        if st.button("💡 Generate AI Explanations", use_container_width=True, type="primary"):
+        if st.button("💡 Generate AI Explanations", width="stretch", type="primary"):
             with st.spinner("Claude is analyzing classifications..."):
                 explanations = asyncio.run(get_ai_explanations(triaged))
                 st.session_state.explanations = explanations
@@ -627,7 +627,7 @@ def render_step_4():
                 st.rerun()
 
     with col3:
-        if st.button("Skip ➡️", use_container_width=True):
+        if st.button("Skip ➡️", width="stretch"):
             st.session_state.step = 5
             st.rerun()
 
@@ -675,7 +675,7 @@ def render_step_5():
                     }
                 )
                 fig.update_layout(height=300)
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
 
         with col2:
             if stats["by_chip"]:
@@ -686,7 +686,7 @@ def render_step_5():
                     color=list(stats["by_chip"].keys())
                 )
                 fig.update_layout(height=300, showlegend=False)
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
 
         with col3:
             if stats["by_source"]:
@@ -696,7 +696,7 @@ def render_step_5():
                     title="By Source"
                 )
                 fig.update_layout(height=300)
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
 
         st.markdown("---")
 
@@ -764,11 +764,11 @@ def render_step_5():
             df = pd.DataFrame(stats["recent_bugs"])
             display_cols = ["external_id", "title", "severity", "chip_family", "component", "status", "team"]
             available_cols = [c for c in display_cols if c in df.columns]
-            st.dataframe(df[available_cols], use_container_width=True, hide_index=True)
+            st.dataframe(df[available_cols], width="stretch", hide_index=True)
 
     else:
         st.info("No bugs in database yet. Start by importing some bugs!")
-        if st.button("🚀 Start Import Workflow", use_container_width=True, type="primary"):
+        if st.button("🚀 Start Import Workflow", width="stretch", type="primary"):
             st.session_state.step = 1
             st.rerun()
 
@@ -778,12 +778,12 @@ def render_step_5():
     col1, col2, col3 = st.columns(3)
 
     with col1:
-        if st.button("📥 Import More Bugs", use_container_width=True):
+        if st.button("📥 Import More Bugs", width="stretch"):
             st.session_state.step = 1
             st.rerun()
 
     with col2:
-        if st.button("🔍 Triage Pending Bugs", use_container_width=True):
+        if st.button("🔍 Triage Pending Bugs", width="stretch"):
             # Load untriaged bugs from database as Bug objects
             async def load_untriaged():
                 from src.bug_tracker.database.connection import get_db_connection
@@ -801,7 +801,7 @@ def render_step_5():
                 st.info("No untriaged bugs found!")
 
     with col3:
-        if st.button("🔄 Refresh Dashboard", use_container_width=True):
+        if st.button("🔄 Refresh Dashboard", width="stretch"):
             st.rerun()
 
 

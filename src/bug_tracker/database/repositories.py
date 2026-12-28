@@ -36,18 +36,38 @@ class BugRepository:
         )
         return self._row_to_bug(row) if row else None
 
-    async def update(self, bug_id: str, updates: dict, changed_by: str = "system") -> bool:
-        """Update bug fields and record history."""
+    async def update(
+        self,
+        bug_id: str,
+        updates: dict,
+        changed_by: str = "system",
+        reasons: Optional[dict[str, str]] = None,
+    ) -> bool:
+        """Update bug fields and record history.
+
+        Args:
+            reasons: Optional per-field explanation, e.g. {"team": "security bug with high severity"}.
+                     Stored in history.change_reason for the matching field.
+        """
         current = await self.get_by_id(bug_id)
         if not current:
             return False
 
+        reasons = reasons or {}
         updates["updated_at"] = datetime.utcnow().isoformat()
 
         for field, new_value in updates.items():
+            if field == "updated_at":
+                continue  # bookkeeping timestamp, not a meaningful change
             old_value = getattr(current, field, None)
+            if hasattr(old_value, "value"):  # Enum -> plain value ("driver", not "Component.DRIVER")
+                old_value = old_value.value
+            if hasattr(new_value, "value"):
+                new_value = new_value.value
             if old_value != new_value:
-                await self._record_history(bug_id, field, old_value, new_value, changed_by)
+                await self._record_history(
+                    bug_id, field, old_value, new_value, changed_by, reasons.get(field)
+                )
 
         return await self.db.update("bugs", bug_id, updates)
 
@@ -136,7 +156,8 @@ class BugRepository:
         return {row["severity"]: row["count"] for row in rows}
 
     async def _record_history(
-        self, bug_id: str, field: str, old_value, new_value, changed_by: str
+        self, bug_id: str, field: str, old_value, new_value, changed_by: str,
+        change_reason: Optional[str] = None
     ) -> None:
         """Record a change in bug history."""
         entry = HistoryEntry(
@@ -144,7 +165,8 @@ class BugRepository:
             field_name=field,
             old_value=str(old_value) if old_value is not None else None,
             new_value=str(new_value) if new_value is not None else None,
-            changed_by=changed_by
+            changed_by=changed_by,
+            change_reason=change_reason
         )
         await self.db.insert("history", {
             "id": entry.id,
@@ -153,7 +175,8 @@ class BugRepository:
             "old_value": entry.old_value,
             "new_value": entry.new_value,
             "changed_by": entry.changed_by,
-            "changed_at": entry.changed_at.isoformat()
+            "changed_at": entry.changed_at.isoformat(),
+            "change_reason": entry.change_reason
         })
 
     def _bug_to_dict(self, bug: Bug) -> dict:

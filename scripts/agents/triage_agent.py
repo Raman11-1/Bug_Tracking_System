@@ -36,7 +36,8 @@ class TriageAgent:
             suggested_team=suggested_team,
             confidence_score=confidence,
             reasoning=reasoning,
-            auto_applied=auto_apply
+            auto_applied=auto_apply,
+            field_reasons=self._field_reasons(bug, classification, suggested_team, confidence)
         )
 
         if auto_apply and confidence >= 0.7:
@@ -95,6 +96,42 @@ class TriageAgent:
             parts.append("** LOW CONFIDENCE - Manual review recommended **")
 
         return "\n".join(parts)
+
+    def _field_reasons(
+        self,
+        bug: Bug,
+        c: ClassificationResult,
+        team: Optional[str],
+        confidence: float,
+    ) -> dict[str, str]:
+        """One-line reason per bugs-table field, stored in history.change_reason."""
+        def evidence(indicators: list[str]) -> str:
+            return ", ".join(indicators[:3]) if indicators else "no keywords matched"
+
+        if bug.cvss_score is not None:
+            severity_reason = f"CVSS {bug.cvss_score} -> {c.severity.value} (CVSS rule)"
+        else:
+            severity_reason = f"keywords: {evidence(c.severity_indicators)}"
+
+        if c.is_security and c.severity.value in ("critical", "high"):
+            team_reason = f"security bug with {c.severity.value} severity -> security-team"
+        else:
+            team_reason = f"component '{c.component.value}' maps to {team}"
+
+        reasons = {
+            "severity": f"{severity_reason} [{c.severity_confidence:.0%}]",
+            "priority": f"derived from severity {c.severity.value}",
+            "component": f"keywords: {evidence(c.component_indicators)} [{c.component_confidence:.0%}]",
+            "category": f"{evidence(c.category_indicators)} [{c.category_confidence:.0%}]",
+            "team": team_reason,
+            "status": f"auto-triage applied, overall confidence {confidence:.0%}",
+            "triaged_at": "auto-triage applied",
+        }
+        if c.chip_family:
+            reasons["chip_family"] = (
+                f"keywords: {evidence(c.chip_family_indicators)} [{c.chip_family_confidence:.0%}]"
+            )
+        return reasons
 
     def _suggest_team(self, classification: ClassificationResult) -> Optional[str]:
         """Suggest team assignment based on classification."""
@@ -171,7 +208,9 @@ class TriageAgent:
         if result.suggested_team:
             updates["team"] = result.suggested_team
 
-        await bug_repo.update(bug_id, updates, changed_by="triage_agent")
+        await bug_repo.update(
+            bug_id, updates, changed_by="triage_agent", reasons=result.field_reasons
+        )
 
         await triage_repo.create(result)
 

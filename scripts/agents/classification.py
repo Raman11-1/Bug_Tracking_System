@@ -143,7 +143,7 @@ class ClassificationEngine:
             ("medium", keywords.get("medium", [])),
             ("low", keywords.get("low", []))
         ]:
-            matched = [kw for kw in kw_list if kw in text]
+            matched = [kw for kw in kw_list if self._keyword_match(kw, text)]
             if matched:
                 indicators.extend(matched)
                 confidence = min(0.5 + len(matched) * 0.1, 0.85)
@@ -163,7 +163,7 @@ class ClassificationEngine:
 
         for comp_name, comp_data in keywords.items():
             kw_list = comp_data if isinstance(comp_data, list) else comp_data.get("keywords", [])
-            matched = [kw for kw in kw_list if kw in text]
+            matched = [kw for kw in kw_list if self._keyword_match(kw, text)]
 
             if matched:
                 confidence = min(0.5 + len(matched) * 0.15, 0.9)
@@ -242,7 +242,7 @@ class ClassificationEngine:
 
         for cat_name, cat_data in keywords.items():
             kw_list = cat_data if isinstance(cat_data, list) else cat_data.get("keywords", [])
-            matched = [kw for kw in kw_list if kw in text]
+            matched = [kw for kw in kw_list if self._keyword_match(kw, text)]
 
             if matched:
                 indicators.extend(matched)

@@ -149,6 +149,8 @@ class TriageResult:
     reasoning: str
     auto_applied: bool = False
     triaged_at: datetime = field(default_factory=now)
+    # Per-field explanation, keyed by bugs-table column ("severity", "team", ...)
+    field_reasons: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
