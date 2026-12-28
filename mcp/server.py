@@ -448,7 +448,8 @@ async def call_tool(name: str, arguments: dict):
                 "old_value": h.old_value,
                 "new_value": h.new_value,
                 "changed_by": h.changed_by,
-                "changed_at": h.changed_at.isoformat()
+                "changed_at": h.changed_at.isoformat(),
+                "change_reason": h.change_reason
             } for h in history]
         }))]
 

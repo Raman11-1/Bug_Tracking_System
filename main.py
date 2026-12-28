@@ -22,9 +22,16 @@ def init():
 @app.command()
 def server():
     """Start the MCP server."""
-    console.print("[cyan]Starting MCP server...[/cyan]")
-    from mcp import server
-    asyncio.run(server.main())
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    # Run mcp/server.py as its own script, the way .mcp.json does. Importing it from here
+    # would fail: the project's mcp/ folder hides the installed `mcp` library of the same name.
+    # stdout carries the MCP protocol, so status text must go to stderr.
+    Console(stderr=True).print("[cyan]Starting MCP server (stdio)...[/cyan]")
+    script = Path(__file__).parent / "mcp" / "server.py"
+    raise typer.Exit(subprocess.call([sys.executable, str(script)]))
 
 
 @app.command()
