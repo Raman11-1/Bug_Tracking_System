@@ -84,7 +84,7 @@
     "CPU": {
       "description": "Central Processing Unit",
       "subcomponents": ["core", "cache", "memory controller", "interconnect"],
-      "keywords": ["cpu", "processor", "core", "execution unit", "branch predictor"]
+      "keywords": ["cpu", "processor", "core", "execution unit", "branch predictor", "microcode", "ucode", "spectre", "meltdown"]
     },
     "GPU": {
       "description": "Graphics Processing Unit",
@@ -94,7 +94,7 @@
     "Firmware": {
       "description": "Low-level system firmware",
       "subcomponents": ["BIOS", "UEFI", "microcode", "embedded controller"],
-      "keywords": ["firmware", "bios", "uefi", "microcode", "smc", "ec"]
+      "keywords": ["firmware", "bios", "uefi", "smc", "ec", "edk2", "efi", "acpi", "bootloader", "secure boot", "*dxe", "*pei", "*smm", "*pkg"]
     },
     "Driver": {
       "description": "Operating system drivers",

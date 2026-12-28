@@ -16,7 +16,11 @@ def keyword_pattern(keyword: str) -> str:
     - "ec"     matches "EC firmware"           but not "check" or "affected"
     - "xe "    (trailing space) matches "Xe graphics" but not "indexes "
     - "core i" (ends in a one-letter word) is a prefix: matches "Core i7"
+    - "*dxe"   (leading *) is a suffix: matches the end of a joined name such as "EmmcDxe"
+               or "MdeModulePkg" (UEFI module and package names)
     """
+    if keyword.startswith("*"):
+        return re.escape(keyword[1:]) + _AFTER
     escaped = re.escape(keyword)
     words = keyword.split()
     if keyword.endswith(" ") or (len(words) > 1 and len(words[-1]) == 1):
