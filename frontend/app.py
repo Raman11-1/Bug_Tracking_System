@@ -300,7 +300,9 @@ async def get_database_stats() -> dict:
             by_severity = await db.fetchall("SELECT severity, COUNT(*) as count FROM bugs GROUP BY severity")
             by_chip = await db.fetchall("SELECT chip_family, COUNT(*) as count FROM bugs GROUP BY chip_family")
             by_source = await db.fetchall("SELECT source, COUNT(*) as count FROM bugs GROUP BY source")
-            recent = await db.fetchall("SELECT * FROM bugs ORDER BY created_at DESC LIMIT 20")
+            # Newest-added first. rowid grows with each insert; created_at can't be used
+            # because for NVD bugs it holds the CVE's publish date (e.g. 2004), not import time.
+            recent = await db.fetchall("SELECT * FROM bugs ORDER BY rowid DESC LIMIT 50")
 
             return {
                 "total": total["count"] if total else 0,
@@ -762,7 +764,7 @@ def render_step_5():
 
         if stats["recent_bugs"]:
             df = pd.DataFrame(stats["recent_bugs"])
-            display_cols = ["external_id", "title", "severity", "chip_family", "component", "status", "team"]
+            display_cols = ["external_id", "title", "severity", "chip_family", "component", "status", "team", "triaged_at"]
             available_cols = [c for c in display_cols if c in df.columns]
             st.dataframe(df[available_cols], width="stretch", hide_index=True)
 
