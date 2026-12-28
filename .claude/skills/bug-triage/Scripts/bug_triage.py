@@ -120,7 +120,8 @@ async def run_triage(
                 console.print(f"[green]Auto-triaged (confidence: {triage_result.confidence_score:.0%})[/green]")
                 results["auto_triaged"] += 1
             else:
-                console.print(f"[yellow]Skipped - confidence too low ({triage_result.confidence_score:.0%} < {min_confidence:.0%})[/yellow]")
+                await agent.record_not_applied(bug.id, triage_result)
+                console.print(f"[yellow]Skipped - confidence too low ({triage_result.confidence_score:.0%} < {min_confidence:.0%}); suggestion saved for review[/yellow]")
                 results["manual_review"] += 1
         else:
             if Confirm.ask("Apply these triage decisions?"):

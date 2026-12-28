@@ -3,11 +3,12 @@
 import re
 import json
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from src.bug_tracker.domain.entities import Bug
 from src.bug_tracker.domain.enums import Severity, Priority, Component, ChipFamily, BugCategory
+from src.bug_tracker.domain.keywords import keyword_pattern  # re-exported for triage_agent
 
 
 @dataclass
@@ -32,6 +33,10 @@ class ClassificationResult:
 
     is_security: bool
     needs_review: bool
+
+    # Every component whose keywords matched: [(component, [matched keywords]), ...],
+    # strongest first. Lets the triage reason say which alternatives lost.
+    component_candidates: list = field(default_factory=list)
 
 
 class ClassificationEngine:
@@ -117,8 +122,20 @@ class ClassificationEngine:
             category_confidence=cat_conf,
             category_indicators=cat_ind,
             is_security=is_security,
-            needs_review=needs_review
+            needs_review=needs_review,
+            component_candidates=self._component_candidates(text)
         )
+
+    def _component_candidates(self, text: str) -> list[tuple[str, list[str]]]:
+        """All components with at least one keyword hit, most hits first."""
+        keywords = self.patterns.get("component_keywords") or self.patterns.get("components", {})
+        found = []
+        for comp_name, comp_data in keywords.items():
+            kw_list = comp_data if isinstance(comp_data, list) else comp_data.get("keywords", [])
+            matched = [kw for kw in kw_list if self._keyword_match(kw, text)]
+            if matched:
+                found.append((comp_name.lower(), matched))
+        return sorted(found, key=lambda item: -len(item[1]))
 
     def _classify_severity(self, bug: Bug, text: str) -> tuple[Severity, float, list[str]]:
         """Classify severity based on CVSS, keywords, and patterns."""
@@ -181,16 +198,9 @@ class ClassificationEngine:
         return best_component, best_confidence, best_indicators
 
     def _keyword_match(self, keyword: str, text: str) -> bool:
-        """Match keyword with word boundary awareness to avoid false positives."""
-        # Keywords ending with space require that space (e.g., "xe " won't match "xeon")
-        if keyword.endswith(" "):
-            return keyword in text
-        # Use word boundary for short keywords to avoid "intel" matching "intelligent"
-        if len(keyword) <= 4:
-            pattern = r'\b' + re.escape(keyword) + r'\b'
-            return bool(re.search(pattern, text))
-        # Longer keywords can use simple substring match
-        return keyword in text
+        """Match keyword as a whole word (see keyword_pattern)."""
+        return bool(re.search(keyword_pattern(keyword), text, re.IGNORECASE))
+
 
     def _classify_chip_family(self, text: str) -> tuple[Optional[ChipFamily], float, Optional[str], list[str]]:
         """Classify chip family based on keywords."""

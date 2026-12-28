@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from src.bug_tracker.domain.entities import Bug
+from src.bug_tracker.domain.keywords import has_keyword
 from src.bug_tracker.domain.enums import (
     DataSource, Status, Severity, Priority, BugCategory, Component, ChipFamily
 )
@@ -147,12 +148,12 @@ class GitHubClient:
         mappings = self.config.get("label_mappings", {}).get("severity", {})
 
         for sev, keywords in mappings.items():
-            if any(k in labels or k in text for k in keywords):
+            if any(k in labels or has_keyword(text, k) for k in keywords):
                 return Severity(sev)
 
-        if any(w in text for w in ["crash", "security", "vulnerability", "critical"]):
+        if any(has_keyword(text, w) for w in ["crash", "security", "vulnerability", "critical"]):
             return Severity.HIGH
-        if any(w in text for w in ["bug", "error", "fail"]):
+        if any(has_keyword(text, w) for w in ["bug", "error", "fail"]):
             return Severity.MEDIUM
         return Severity.LOW
 
@@ -162,19 +163,19 @@ class GitHubClient:
         mappings = self.config.get("label_mappings", {}).get("component", {})
 
         for comp, keywords in mappings.items():
-            if any(k in labels or k in text for k in keywords):
+            if any(k in labels or has_keyword(text, k) for k in keywords):
                 try:
                     return Component(comp.lower())
                 except ValueError:
                     pass
 
-        if any(w in text for w in ["cpu", "processor", "core"]):
+        if any(has_keyword(text, w) for w in ["cpu", "processor", "core"]):
             return Component.CPU
-        if any(w in text for w in ["gpu", "graphics"]):
+        if any(has_keyword(text, w) for w in ["gpu", "graphics"]):
             return Component.GPU
-        if any(w in text for w in ["firmware", "bios", "uefi"]):
+        if any(has_keyword(text, w) for w in ["firmware", "bios", "uefi"]):
             return Component.FIRMWARE
-        if any(w in text for w in ["driver", "module"]):
+        if any(has_keyword(text, w) for w in ["driver", "module"]):
             return Component.DRIVER
         return Component.OTHER
 
@@ -182,15 +183,15 @@ class GitHubClient:
         """Detect chip family from content."""
         text = f"{title} {body}".lower()
 
-        if any(w in text for w in ["intel", "core i", "xeon", "atom"]):
+        if any(has_keyword(text, w) for w in ["intel", "core i", "xeon", "atom"]):
             return ChipFamily.INTEL
-        if any(w in text for w in ["amd", "ryzen", "epyc", "radeon"]):
+        if any(has_keyword(text, w) for w in ["amd", "ryzen", "epyc", "radeon"]):
             return ChipFamily.AMD
-        if any(w in text for w in ["arm", "cortex", "aarch64"]):
+        if any(has_keyword(text, w) for w in ["arm", "cortex", "aarch64"]):
             return ChipFamily.ARM
-        if any(w in text for w in ["qualcomm", "snapdragon"]):
+        if any(has_keyword(text, w) for w in ["qualcomm", "snapdragon"]):
             return ChipFamily.QUALCOMM
-        if any(w in text for w in ["nvidia", "geforce", "cuda"]):
+        if any(has_keyword(text, w) for w in ["nvidia", "geforce", "cuda"]):
             return ChipFamily.NVIDIA
         return None
 

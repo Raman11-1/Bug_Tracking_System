@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from src.bug_tracker.domain.entities import Bug
+from src.bug_tracker.domain.keywords import has_keyword
 from src.bug_tracker.domain.enums import (
     DataSource, Status, Severity, Priority, BugCategory, Component, ChipFamily
 )
@@ -208,15 +209,15 @@ class NVDClient:
         """Detect chip family from CVE content."""
         text = f"{cve_id} {description}".lower()
 
-        if any(w in text for w in ["intel", "xeon", "core i", "atom", "icelake", "skylake"]):
+        if any(has_keyword(text, w) for w in ["intel", "xeon", "core i", "atom", "icelake", "skylake"]):
             return ChipFamily.INTEL
-        if any(w in text for w in ["amd", "ryzen", "epyc", "zen"]):
+        if any(has_keyword(text, w) for w in ["amd", "ryzen", "epyc", "zen"]):
             return ChipFamily.AMD
-        if any(w in text for w in ["arm", "cortex", "aarch64", "neoverse"]):
+        if any(has_keyword(text, w) for w in ["arm", "cortex", "aarch64", "neoverse"]):
             return ChipFamily.ARM
-        if any(w in text for w in ["qualcomm", "snapdragon"]):
+        if any(has_keyword(text, w) for w in ["qualcomm", "snapdragon"]):
             return ChipFamily.QUALCOMM
-        if any(w in text for w in ["nvidia", "geforce", "cuda", "tesla"]):
+        if any(has_keyword(text, w) for w in ["nvidia", "geforce", "cuda", "tesla"]):
             return ChipFamily.NVIDIA
         return None
 
@@ -224,13 +225,13 @@ class NVDClient:
         """Detect component from description."""
         text = description.lower()
 
-        if any(w in text for w in ["microcode", "cpu", "processor", "spectre", "meltdown"]):
+        if any(has_keyword(text, w) for w in ["microcode", "cpu", "processor", "spectre", "meltdown"]):
             return Component.CPU
-        if any(w in text for w in ["gpu", "graphics", "display"]):
+        if any(has_keyword(text, w) for w in ["gpu", "graphics", "display"]):
             return Component.GPU
-        if any(w in text for w in ["firmware", "bios", "uefi", "smc"]):
+        if any(has_keyword(text, w) for w in ["firmware", "bios", "uefi", "smc"]):
             return Component.FIRMWARE
-        if any(w in text for w in ["driver", "kernel module"]):
+        if any(has_keyword(text, w) for w in ["driver", "kernel module"]):
             return Component.DRIVER
         return Component.OTHER
 

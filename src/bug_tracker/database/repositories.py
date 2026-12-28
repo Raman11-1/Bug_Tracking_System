@@ -320,7 +320,8 @@ class TriageResultRepository:
         self.db = db
 
     async def create(self, result: TriageResult) -> str:
-        """Save a triage result."""
+        """Save a triage result, replacing any earlier one for the same bug."""
+        await self.db.execute("DELETE FROM triage_results WHERE bug_id = ?", (result.bug_id,))
         return await self.db.insert("triage_results", {
             "id": result.bug_id + "_triage",
             "bug_id": result.bug_id,
