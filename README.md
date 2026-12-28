@@ -1,12 +1,20 @@
 # Bug Tracking System
 
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://raman-bug-tracker.streamlit.app)
+
 A semiconductor-focused bug tracking system with MCP (Model Context Protocol) integration for Claude Code.
+
+**Live app:** https://raman-bug-tracker.streamlit.app
+
+> The live app keeps its data in a SQLite file on Streamlit Cloud. It is separate from a local
+> run's `data/bug_tracker.db`, and it is reset whenever the app restarts or redeploys.
 
 ## Features
 
 - **MCP Server Integration** - Native Claude Code integration via MCP tools
 - **Multi-source Data Import** - Import from NVD (CVE vulnerabilities) and GitHub Issues
-- **Intelligent Triage** - AI-powered bug classification and routing
+- **Rule-based Triage** - Keyword and CVSS classification and team routing, with a recorded reason for every decision
+- **Web Dashboard** - Streamlit app: import, triage, add bugs manually, and a Bug Details view with change history
 - **Semiconductor Focus** - Chip family detection (Intel, AMD, ARM, NVIDIA)
 - **Custom Skills** - `/bug-triage`, `/data-import`, `/bug-report`
 
