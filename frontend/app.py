@@ -46,33 +46,48 @@ st.markdown("""
         display: inline-block;
         margin-bottom: 1rem;
     }
-    .success-box {
-        background-color: #E8F5E9;
-        border-left: 4px solid #4CAF50;
-        padding: 1rem;
-        border-radius: 5px;
+    /* Boxes use translucent tints and inherit the text colour, so they stay
+       readable in both Streamlit's light and dark themes. */
+    .success-box, .info-box, .warning-box {
+        color: inherit;
+        padding: 1rem 1.25rem;
+        border-radius: 6px;
         margin: 1rem 0;
     }
-    .info-box {
-        background-color: #E3F2FD;
-        border-left: 4px solid #1E88E5;
-        padding: 1rem;
-        border-radius: 5px;
-        margin: 1rem 0;
-    }
-    .warning-box {
-        background-color: #FFF3E0;
-        border-left: 4px solid #FF9800;
-        padding: 1rem;
-        border-radius: 5px;
-        margin: 1rem 0;
-    }
+    .success-box { background: rgba(76, 175, 80, 0.12);  border-left: 4px solid #4CAF50; }
+    .info-box    { background: rgba(30, 136, 229, 0.12); border-left: 4px solid #1E88E5; }
+    .warning-box { background: rgba(255, 152, 0, 0.12);  border-left: 4px solid #FF9800; }
+    .info-box h4, .success-box h4, .warning-box h4 { margin-top: 0; color: inherit; }
+    .info-box li, .success-box li, .warning-box li { margin-bottom: 0.25rem; }
     .metric-card {
-        background-color: #F5F5F5;
+        background: rgba(128, 128, 128, 0.10);
         border-radius: 10px;
         padding: 1rem;
         text-align: center;
     }
+    /* Bug details view */
+    .badge {
+        display: inline-block;
+        padding: 0.15rem 0.6rem;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        margin-right: 0.35rem;
+        border: 1px solid rgba(128, 128, 128, 0.35);
+    }
+    .sev-critical { background: rgba(211, 47, 47, 0.20);  color: #EF5350; border-color: #EF5350; }
+    .sev-high     { background: rgba(245, 124, 0, 0.20);  color: #FF9800; border-color: #FF9800; }
+    .sev-medium   { background: rgba(251, 192, 45, 0.20); color: #FBC02D; border-color: #FBC02D; }
+    .sev-low, .sev-info { background: rgba(67, 160, 71, 0.20); color: #66BB6A; border-color: #66BB6A; }
+    .reason {
+        border-left: 3px solid rgba(30, 136, 229, 0.7);
+        padding: 0.4rem 0.8rem;
+        margin: 0.25rem 0 0.9rem 0;
+        background: rgba(128, 128, 128, 0.08);
+        border-radius: 0 6px 6px 0;
+        font-size: 0.92rem;
+    }
+    .change { font-family: monospace; font-size: 0.9rem; }
     .stButton > button {
         width: 100%;
     }
@@ -370,12 +385,17 @@ def render_sidebar():
             st.session_state.step = 5
             st.rerun()
 
+        if st.button("🔎 Bug Details", width="stretch", type="primary" if st.session_state.step == 6 else "secondary"):
+            st.session_state.step = 6
+            st.rerun()
+
         st.markdown("---")
         st.markdown("### Backend Services")
         st.markdown("""
-        - 🤖 **Claude AI** - Triage & Explanations
-        - 🔧 **MCP Server** - Database Operations
+        - 🧠 **Triage Agent** - rule-based classification
+        - 🗄️ **SQLite** - bugs, history, triage results
         - 📡 **APIs** - NVD & GitHub
+        - 🔧 **MCP Server** - for Claude Code
         """)
 
 
@@ -766,7 +786,15 @@ def render_step_5():
             df = pd.DataFrame(stats["recent_bugs"])
             display_cols = ["external_id", "title", "severity", "chip_family", "component", "status", "team", "triaged_at"]
             available_cols = [c for c in display_cols if c in df.columns]
-            st.dataframe(df[available_cols], width="stretch", hide_index=True)
+            st.caption("Click a row to open the bug's details, history and triage reasoning.")
+            event = st.dataframe(
+                df[available_cols], width="stretch", hide_index=True,
+                on_select="rerun", selection_mode="single-row", key="recent_bugs_table",
+            )
+            if event and event.selection.rows:
+                st.session_state.detail_bug_id = df.iloc[event.selection.rows[0]]["id"]
+                st.session_state.step = 6
+                st.rerun()
 
     else:
         st.info("No bugs in database yet. Start by importing some bugs!")
@@ -807,10 +835,198 @@ def render_step_5():
             st.rerun()
 
 
+async def load_bug_list() -> list[dict]:
+    """All bugs for the picker, newest-added first."""
+    from src.bug_tracker.database.connection import get_db_connection
+    async with get_db_connection() as db:
+        return await db.fetchall(
+            "SELECT id, external_id, title, status, severity, team, source "
+            "FROM bugs ORDER BY rowid DESC"
+        )
+
+
+async def load_bug_details(bug_id: str) -> dict:
+    """One bug with everything recorded about it."""
+    from src.bug_tracker.database.connection import get_db_connection
+    async with get_db_connection() as db:
+        return {
+            "bug": await db.fetchone("SELECT * FROM bugs WHERE id = ?", (bug_id,)),
+            "history": await db.fetchall(
+                "SELECT * FROM history WHERE bug_id = ? ORDER BY changed_at, rowid", (bug_id,)),
+            "triage": await db.fetchone(
+                "SELECT * FROM triage_results WHERE bug_id = ? ORDER BY triaged_at DESC", (bug_id,)),
+            "comments": await db.fetchall(
+                "SELECT * FROM comments WHERE bug_id = ? ORDER BY created_at", (bug_id,)),
+        }
+
+
+REASON_FIELDS = ["SEVERITY", "PRIORITY", "COMPONENT", "CHIP_FAMILY", "CATEGORY", "TEAM", "STATUS"]
+
+
+def parse_reasoning(text: str) -> dict[str, str]:
+    """Split triage reasoning ('SEVERITY: ...' one per line) into {field: reason}."""
+    out = {}
+    for line in (text or "").splitlines():
+        head, _, rest = line.partition(": ")
+        if head in REASON_FIELDS and rest:
+            out[head] = rest
+    return out
+
+
+def _fmt_time(value) -> str:
+    if not value:
+        return "—"
+    return str(value).replace("T", " ")[:19]
+
+
+def render_bug_details():
+    """Bug Details: pick any bug and see its values, triage reasoning, change history and comments."""
+    import html
+    import json
+
+    st.markdown('<p class="step-indicator">🔎 Bug Details</p>', unsafe_allow_html=True)
+
+    bugs = asyncio.run(load_bug_list())
+    if not bugs:
+        st.info("No bugs in the database yet. Import some from Step 1.")
+        return
+
+    # --- picker -----------------------------------------------------------
+    col_search, col_status = st.columns([3, 1])
+    with col_search:
+        query = st.text_input("Search", placeholder="CVE ID, GitHub issue or words in the title",
+                              key="detail_search").strip().lower()
+    with col_status:
+        status_filter = st.selectbox("Status", ["all", "new", "triaged", "in_progress", "resolved", "closed"],
+                                     key="detail_status")
+
+    shown = [
+        b for b in bugs
+        if (status_filter == "all" or b["status"] == status_filter)
+        and (not query or query in (b["external_id"] or "").lower() or query in (b["title"] or "").lower())
+    ]
+    if not shown:
+        st.warning("No bug matches that search.")
+        return
+
+    ids = [b["id"] for b in shown]
+    labels = {
+        b["id"]: f'{b["external_id"] or b["id"][:8]}  ·  {b["status"]}  ·  {b["severity"]}'
+                 f'{"  ·  " + b["team"] if b["team"] else ""}'
+        for b in shown
+    }
+    wanted = st.session_state.get("detail_bug_id")
+    index = ids.index(wanted) if wanted in ids else 0
+    bug_id = st.selectbox(f"Bug ({len(shown)} of {len(bugs)}, newest first)", ids, index=index,
+                          format_func=lambda i: labels[i], key="detail_picker")
+    st.session_state.detail_bug_id = bug_id
+
+    d = asyncio.run(load_bug_details(bug_id))
+    bug = d["bug"]
+    if not bug:
+        st.error("That bug no longer exists.")
+        return
+
+    # --- header -----------------------------------------------------------
+    esc = lambda v: html.escape(str(v)) if v is not None else "—"
+    sev = (bug["severity"] or "medium").lower()
+    meta = {}
+    try:
+        meta = json.loads(bug["metadata"]) if bug["metadata"] else {}
+    except (TypeError, ValueError):
+        pass
+    link = meta.get("nvd_url") or meta.get("github_url")
+
+    st.markdown(f"### {esc(bug['external_id'] or bug['title'])}")
+    if bug["title"] and bug["title"] != bug["external_id"]:
+        st.markdown(f"**{esc(bug['title'])}**")
+    st.markdown(
+        f'<span class="badge sev-{esc(sev)}">{esc(sev.upper())}</span>'
+        f'<span class="badge">{esc((bug["priority"] or "").upper())}</span>'
+        f'<span class="badge">status: {esc(bug["status"])}</span>'
+        f'<span class="badge">source: {esc(bug["source"])}</span>',
+        unsafe_allow_html=True,
+    )
+    if link:
+        st.markdown(f"[Open original ↗]({link})")
+
+    with st.expander("Description", expanded=True):
+        st.write(bug["description"] or "_No description._")
+
+    # --- current values ---------------------------------------------------
+    st.markdown("#### Current values")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Component", (bug["component"] or "—").upper())
+    c2.metric("Chip family", bug["chip_family"] or "—")
+    c3.metric("Category", (bug["category"] or "—").upper())
+    c4.metric("Team", bug["team"] or "unassigned")
+    c5, c6, c7, c8 = st.columns(4)
+    c5.metric("CVSS", bug["cvss_score"] if bug["cvss_score"] is not None else "—")
+    c6.metric("CWE", bug["cwe_id"] or "—")
+    c7.metric("Published", _fmt_time(bug["created_at"])[:10])
+    c8.metric("Triaged", _fmt_time(bug["triaged_at"])[:16])
+
+    tab_triage, tab_history, tab_comments = st.tabs([
+        "🧠 Triage reasoning",
+        f"📜 Change history ({len(d['history'])})",
+        f"💬 Comments ({len(d['comments'])})",
+    ])
+
+    # --- triage reasoning -------------------------------------------------
+    with tab_triage:
+        t = d["triage"]
+        if not t:
+            st.info("This bug has not been triaged yet. Use **Triage Pending Bugs** on the dashboard.")
+        else:
+            applied = bool(t["auto_applied"])
+            k1, k2, k3 = st.columns(3)
+            k1.metric("Overall confidence", f'{(t["confidence_score"] or 0):.0%}')
+            k2.metric("Applied to bug", "Yes" if applied else "No — needs review")
+            k3.metric("Suggested team", t["suggested_team"] or "—")
+            if not applied:
+                st.warning("Confidence was below the 70% threshold, so these are suggestions only. "
+                           "The bug's values above were not changed by triage.")
+            reasons = parse_reasoning(t["reasoning"])
+            if reasons:
+                for field in REASON_FIELDS:
+                    if field in reasons:
+                        st.markdown(f"**{field.replace('_', ' ').title()}**")
+                        st.markdown(f'<div class="reason">{esc(reasons[field])}</div>', unsafe_allow_html=True)
+            else:  # triaged before reasons were itemised
+                st.code(t["reasoning"] or "No reasoning recorded.", language=None)
+
+    # --- history ----------------------------------------------------------
+    with tab_history:
+        if not d["history"]:
+            st.info("No field has changed since import.")
+        else:
+            st.caption("Only fields whose value changed get a row here. "
+                       "Values that triage confirmed unchanged are explained in the Triage reasoning tab.")
+            for h in d["history"]:
+                st.markdown(
+                    f'<div class="change"><b>{esc(h["field_name"])}</b>: '
+                    f'{esc(h["old_value"] or "∅")} → <b>{esc(h["new_value"] or "∅")}</b>'
+                    f' &nbsp;·&nbsp; {esc(h["changed_by"])} &nbsp;·&nbsp; {esc(_fmt_time(h["changed_at"]))}</div>',
+                    unsafe_allow_html=True,
+                )
+                reason = h["change_reason"] or "No reason was recorded for this change."
+                st.markdown(f'<div class="reason">{esc(reason)}</div>', unsafe_allow_html=True)
+
+    # --- comments ---------------------------------------------------------
+    with tab_comments:
+        if not d["comments"]:
+            st.info("No comments.")
+        for cmt in d["comments"]:
+            with st.container(border=True):
+                st.markdown(f'**{esc(cmt["author"])}** · {esc(cmt["comment_type"])} · {esc(_fmt_time(cmt["created_at"]))}',
+                            unsafe_allow_html=True)
+                st.text(cmt["content"])
+
+
 def main():
     """Main application entry point."""
     st.markdown('<p class="main-header">🐛 Bug Tracking System</p>', unsafe_allow_html=True)
-    st.markdown('<p style="text-align: center; color: #666;">Powered by Claude AI, MCP Server & Intelligent Agents</p>', unsafe_allow_html=True)
+    st.markdown('<p style="text-align: center; opacity: 0.7;">Import from NVD &amp; GitHub · rule-based triage · an explanation for every decision</p>', unsafe_allow_html=True)
 
     render_sidebar()
 
@@ -823,6 +1039,8 @@ def main():
         render_step_3()
     elif st.session_state.step == 4:
         render_step_4()
+    elif st.session_state.step == 6:
+        render_bug_details()
     else:
         render_step_5()
 
